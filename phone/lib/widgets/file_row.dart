@@ -3,11 +3,14 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../theme.dart';
 
-/// صف ملف في القائمة: الاسم والحجم والحالة.
+/// صف ملف في القائمة: الاسم والحجم والحالة (والسبب لو فيه مشكلة).
 class FileRow extends StatelessWidget {
-  const FileRow({super.key, required this.item});
+  const FileRow({super.key, required this.item, required this.doneHere});
 
   final MediaItem item;
+
+  /// الملف اتنقل للوجهة المعروضة دلوقتي.
+  final bool doneHere;
 
   @override
   Widget build(BuildContext context) {
@@ -61,11 +64,27 @@ class FileRow extends StatelessWidget {
                       ),
                     ),
                   ),
+                if (item.state == ItemState.failed && (item.message ?? '').isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      item.message!,
+                      style: const TextStyle(fontSize: 11, color: AppColors.danger),
+                    ),
+                  ),
+                if (item.state != ItemState.failed && (item.message ?? '').isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      item.message!,
+                      style: const TextStyle(fontSize: 11, color: AppColors.warn),
+                    ),
+                  ),
               ],
             ),
           ),
           const SizedBox(width: 10),
-          _StateLabel(item: item),
+          _StateLabel(item: item, doneHere: doneHere),
         ],
       ),
     );
@@ -73,29 +92,27 @@ class FileRow extends StatelessWidget {
 }
 
 class _StateLabel extends StatelessWidget {
-  const _StateLabel({required this.item});
+  const _StateLabel({required this.item, required this.doneHere});
 
   final MediaItem item;
+  final bool doneHere;
 
   @override
   Widget build(BuildContext context) {
+    if (doneHere) {
+      return const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.check_rounded, size: 15, color: AppColors.mint),
+          SizedBox(width: 4),
+          Text(
+            'تم النقل',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.mint),
+          ),
+        ],
+      );
+    }
     switch (item.state) {
-      case ItemState.done:
-        return const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.check_rounded, size: 15, color: AppColors.mint),
-            SizedBox(width: 4),
-            Text(
-              'تم النقل',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: AppColors.mint,
-              ),
-            ),
-          ],
-        );
       case ItemState.sending:
         return const Text(
           'جارٍ النقل',
@@ -106,6 +123,7 @@ class _StateLabel extends StatelessWidget {
           'لم يتم النقل',
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.danger),
         );
+      case ItemState.done:
       case ItemState.pending:
         return const Text(
           'لم ينقل',

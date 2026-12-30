@@ -3,11 +3,12 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'discovery.dart';
 import 'models.dart';
-import 'session.dart';
 import 'protocol.dart';
+import 'session.dart';
 
 /// اللي التطبيق بيعمله دلوقتي.
 enum SyncStatus { idle, searching, connected, sending }
@@ -26,6 +27,8 @@ class SyncService extends ChangeNotifier {
   SyncStatus get status => _status;
   PcInfo? get pc => _pc;
   bool get isConnected => _pc != null;
+
+  /// آخر سبب فشل، بيتعرض للمستخدم.
   String? get lastError => _lastError;
 
   /// بيدوّر على الكمبيوتر ويحاول يفتح اتصال.
@@ -39,6 +42,7 @@ class SyncService extends ChangeNotifier {
     if (found == null) {
       _pc = null;
       _status = SyncStatus.idle;
+      _lastError = 'الكمبيوتر مش موجود على الشبكة';
       notifyListeners();
       return false;
     }
@@ -48,7 +52,7 @@ class SyncService extends ChangeNotifier {
       await client.connect();
       await client.close();
     } catch (e) {
-      _lastError = e.toString();
+      _lastError = e is SyncError ? e.message : e.toString();
       _pc = null;
       _status = SyncStatus.idle;
       notifyListeners();
@@ -59,6 +63,22 @@ class SyncService extends ChangeNotifier {
     _status = SyncStatus.connected;
     notifyListeners();
     return true;
+  }
+
+  /// بيتأكد إن الكمبيوتر لسه موجود، عشان «متصل بالكمبيوتر» ما يفضلش ظاهر
+  /// بعد ما الكمبيوتر يتقفل.
+  Future<void> ping() async {
+    final pc = _pc;
+    if (pc == null || _status == SyncStatus.sending) return;
+    try {
+      final probe = TransferClient(host: pc.address, port: pc.port);
+      await probe.connect();
+      await probe.close();
+    } catch (_) {
+      _pc = null;
+      if (_status == SyncStatus.connected) _status = SyncStatus.idle;
+      notifyListeners();
+    }
   }
 
   void cancel() {
@@ -82,94 +102,117 @@ class SyncService extends ChangeNotifier {
     return _pc;
   }
 
-  /// بيبعت الملفات اللي لسه ما اتنقلتش. كل ملف بيتعلّم «تم النقل» بعد
-  /// ما الكمبيوتر يأكّد إن الملف كامل.
+  /// بيبعت الملفات اللي لسه ما اتنقلتش للوجهة [doneKey]. كل ملف بيتعلّم
+  /// «تم النقل» بعد ما الكمبيوتر يأكّد إن الملف كامل.
   Future<void> send({
     required SyncSession session,
     required SyncMode mode,
+    required String doneKey,
     int? well,
     int attempts = 3,
   }) async {
-    if (_pc == null) {
-      final ok = await connect();
-      if (!ok) return;
-    }
     _cancelled = false;
-    _status = SyncStatus.sending;
     _lastError = null;
+    _status = SyncStatus.sending;
     notifyListeners();
 
-    for (final item in session.items) {
-      if (_cancelled) break;
-      if (item.state == ItemState.done) continue;
+    try {
+      await WakelockPlus.enable();
+    } catch (_) {
+      // مش مشكلة لو الجهاز مش سامح.
+    }
 
-      item.state = ItemState.sending;
-      item.progress = 0;
-      item.message = null;
-      session.touch();
+    try {
+      final pc = await _ensurePc();
+      if (pc == null) {
+        _lastError = 'الكمبيوتر مش موجود على الشبكة';
+        for (final item in session.items) {
+          if (item.isDoneFor(doneKey)) continue;
+          item.state = ItemState.failed;
+          item.message = _lastError;
+        }
+        session.touch();
+        return;
+      }
 
-      var attempt = 0;
-      while (attempt < attempts) {
-        attempt++;
-        TransferClient? client;
-        try {
-          final pc = await _ensurePc();
-          if (pc == null) throw SyncError('closed', 'مفيش اتصال');
-          client = TransferClient(host: pc.address, port: pc.port);
-          _client = client;
-          await client.connect();
-          await client.sendFile(
-            item,
-            mode: mode,
-            well: well,
-            onProgress: (value) {
-              item.progress = value;
-              session.touch();
-            },
-          );
-          item.state = ItemState.done;
-          item.progress = 1;
-          session.touch();
-          break;
-        } catch (e) {
-          if (_cancelled) {
-            item.state = ItemState.pending;
-            item.progress = 0;
+      for (final item in session.items) {
+        if (_cancelled) break;
+        if (item.isDoneFor(doneKey)) continue;
+
+        item.state = ItemState.sending;
+        item.progress = 0;
+        item.message = null;
+        session.touch();
+
+        var attempt = 0;
+        while (attempt < attempts) {
+          if (_cancelled) break;
+          attempt++;
+          TransferClient? client;
+          try {
+            final target = await _ensurePc();
+            if (target == null) throw SyncError('closed', 'الكمبيوتر مش موجود على الشبكة');
+            client = TransferClient(host: target.address, port: target.port);
+            _client = client;
+            await client.connect();
+            await client.sendFile(
+              item,
+              mode: mode,
+              well: well,
+              onProgress: (value) {
+                item.progress = value;
+                session.touch();
+              },
+            );
+            item.doneKey = doneKey;
+            item.state = ItemState.done;
+            item.progress = 1;
             session.touch();
             break;
+          } catch (e) {
+            final reason = e is SyncError ? e.message : e.toString();
+            if (_cancelled) {
+              item.state = ItemState.pending;
+              item.progress = 0;
+              session.touch();
+              break;
+            }
+            if (attempt >= attempts) {
+              item.state = ItemState.failed;
+              item.message = reason;
+              _lastError = reason;
+              session.touch();
+            } else {
+              await Future<void>.delayed(Duration(milliseconds: 600 * attempt));
+              if (attempt == 2) _pc = null;
+            }
+          } finally {
+            _client = null;
+            await client?.close();
           }
-          if (attempt >= attempts) {
-            item.state = ItemState.failed;
-            item.message = e is SyncError ? e.message : e.toString();
-            session.touch();
-          } else {
-            await Future<void>.delayed(Duration(milliseconds: 600 * attempt));
-            // لو الشبكة اتغيرت، بندوّر على الكمبيوتر تاني قبل المحاولة الجاية.
-            if (attempt == 2) _pc = null;
-          }
-        } finally {
-          _client = null;
-          await client?.close();
         }
       }
+    } finally {
+      try {
+        await WakelockPlus.disable();
+      } catch (_) {}
+      _status = _pc == null ? SyncStatus.idle : SyncStatus.connected;
+      notifyListeners();
     }
-
-    _status = _pc == null ? SyncStatus.idle : SyncStatus.connected;
-    notifyListeners();
   }
 
-  /// تاريخ الملف من اسمه (IMG_20261230_101500.jpg) — للملفات اللي جاية من
-  /// المشاركة، لأن نسختها المؤقتة تاريخها بيبقى وقت المشاركة نفسه.
+  /// تاريخ الملف من اسمه (IMG_20261230_101500.jpg أو IMG-20261230-WA0001.jpg)
+  /// للملفات اللي جاية من المشاركة، لأن نسختها المؤقتة تاريخها وقت المشاركة.
   static DateTime? dateFromName(String name) {
-    final match = RegExp(r'(20\d{2})(\d{2})(\d{2})[_\- ]?(\d{2})(\d{2})(\d{2})')
-        .firstMatch(name);
+    final match =
+        RegExp(r'(20\d{2})(\d{2})(\d{2})(?:[_\- T]?(\d{2})(\d{2})(\d{2}))?').firstMatch(name);
     if (match == null) return null;
     final year = int.parse(match[1]!);
     final month = int.parse(match[2]!);
     final day = int.parse(match[3]!);
-    final hour = int.parse(match[4]!);
-    final minute = int.parse(match[5]!);
-    final second = int.parse(match[6]!);
+    final hour = int.tryParse(match[4] ?? '') ?? 0;
+    final minute = int.tryParse(match[5] ?? '') ?? 0;
+    final second = int.tryParse(match[6] ?? '') ?? 0;
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
     if (hour > 23 || minute > 59 || second > 59) return null;
     return DateTime(year, month, day, hour, minute, second);

@@ -46,7 +46,15 @@ class _DhabaihScreenState extends State<DhabaihScreen> {
   }
 
   Future<void> _send() async {
-    await widget.service.send(session: widget.session, mode: SyncMode.dhabaih);
+    await widget.service.send(
+      session: widget.session,
+      mode: SyncMode.dhabaih,
+      doneKey: dhabaihKey(),
+    );
+    final reason = widget.service.lastError;
+    if (reason != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(reason)));
+    }
   }
 
   /// الأيام اللي هتتعمل، لو الملفات كلها في يوم واحد بنعرضه.
@@ -145,8 +153,10 @@ class _DhabaihScreenState extends State<DhabaihScreen> {
                     thickness: 1,
                     color: Color(0xFFEDF2ED),
                   ),
-                  itemBuilder: (context, index) =>
-                      FileRow(item: widget.session.items[index]),
+                  itemBuilder: (context, index) {
+                    final item = widget.session.items[index];
+                    return FileRow(item: item, doneHere: item.isDoneFor(dhabaihKey()));
+                  },
                 ),
               ),
             ),

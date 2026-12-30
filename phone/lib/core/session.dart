@@ -35,31 +35,75 @@ class SyncSession extends ChangeNotifier {
   /// حذف الملفات اللي اتنقلت من التليفون نفسه، وبعد ما هو يدوس.
   /// الملفات اللي ما اتنقلتش مبتتمسحش أبداً.
   ///
-  /// الملفات اللي جاية من الجاليري بتتمسح من الجاليري نفسه (بمعرّف الأصل)،
-  /// واللي جاية من المشاركة بتتمسح من مكانها المؤقت.
+  /// الملفات اللي جاية من الجاليري بتتمسح بمعرّف الأصل. الملفات اللي جاية من
+  /// المشاركة أصلها في الجاليري، فبندوّر عليه بالاسم ونمسحه هو كمان؛ ولو
+  /// ملقيش الأصل، الملف بيفضل في القائمة ومكتوب جنبه إن أصلـه ما اتمسحش،
+  /// بدل ما نقول إنه اتحذف وهو لسه موجود.
   Future<void> removeDone() async {
     final done = _items.where((i) => i.isDone).toList();
+    final toDelete = <String>[];
+    final kept = <MediaItem>[];
 
-    final ids = done.map((i) => i.assetId).whereType<String>().toList();
-    if (ids.isNotEmpty) {
+    for (final item in done) {
+      final id = item.assetId;
+      if (id != null) {
+        toDelete.add(id);
+        continue;
+      }
+      final found = await _findAssetId(item.name);
+      if (found != null) {
+        toDelete.add(found);
+      } else {
+        kept.add(item);
+      }
+    }
+
+    if (toDelete.isNotEmpty) {
       try {
-        await PhotoManager.editor.deleteWithIds(ids);
+        await PhotoManager.editor.deleteWithIds(toDelete);
       } catch (_) {
         // ممكن المستخدم يرفض الحذف في نافذة النظام.
       }
     }
 
-    for (final item in done.where((i) => i.assetId == null)) {
+    for (final item in done) {
+      if (kept.contains(item)) continue;
+      final file = File(item.path);
       try {
-        final file = File(item.path);
         if (await file.exists()) await file.delete();
       } catch (_) {
-        // الملف ممكن يكون اتشال خلاص.
+        // الملف المؤقت ممكن يكون اتشال خلاص.
       }
     }
 
-    _items.removeWhere((i) => i.isDone);
+    for (final item in kept) {
+      item.message = 'الأصل لسه في الجاليري';
+    }
+
+    _items.removeWhere((i) => i.isDone && !kept.contains(i));
     notifyListeners();
+  }
+
+  /// بيدوّر على الأصل في الجاليري بالاسم (للملفات الجاية من المشاركة).
+  Future<String?> _findAssetId(String name) async {
+    try {
+      final paths = await PhotoManager.getAssetPathList(
+        type: RequestType.common,
+        onlyAll: true,
+      );
+      if (paths.isEmpty) return null;
+      final all = paths.first;
+      final total = await all.assetCountAsync;
+      final end = total > 800 ? 800 : total;
+      if (end <= 0) return null;
+      final assets = await all.getAssetListRange(start: 0, end: end);
+      for (final asset in assets) {
+        if ((asset.title ?? '') == name) return asset.id;
+      }
+    } catch (_) {
+      // مش قادرين نقرأ الجاليري، منمسحش حاجة.
+    }
+    return null;
   }
 
   void touch() => notifyListeners();

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
@@ -20,6 +22,8 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  Timer? _heartbeat;
+
   @override
   void initState() {
     super.initState();
@@ -27,10 +31,15 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!widget.service.isConnected) {
       widget.service.connect();
     }
+    _heartbeat = Timer.periodic(
+      const Duration(seconds: 12),
+      (_) => widget.service.ping(),
+    );
   }
 
   @override
   void dispose() {
+    _heartbeat?.cancel();
     widget.service.removeListener(_onService);
     super.dispose();
   }

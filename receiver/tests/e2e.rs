@@ -265,3 +265,57 @@ fn a_name_with_a_path_cannot_escape_the_root() {
     assert!(path.starts_with(root.join("ذبائح")), "escaped to {}", end.path);
     assert_eq!(path.file_name().unwrap().to_str().unwrap(), "evil.jpg");
 }
+
+#[test]
+fn same_name_and_size_with_a_different_fingerprint_is_a_different_file() {
+    let root = temp_root("fingerprint");
+    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار")));
+    let (tx, _rx) = channel();
+    let h = server::start(store, tx, 0).unwrap();
+
+    let first = b"aaaa".to_vec();
+    let second = b"bbbb".to_vec(); // same length, different bytes
+
+    let sha_first = {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(&first);
+        format!("{:x}", hasher.finalize())
+    };
+    let sha_second = {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(&second);
+        format!("{:x}", hasher.finalize())
+    };
+
+    let mut req = dhabaih_req("IMG_same.jpg", first.len() as u64);
+    req.sha256 = Some(sha_first.clone());
+    {
+        let mut s = connect(h.port);
+        send_begin(&mut s, &req);
+        send_chunk(&mut s, 0, &first);
+        let end = send_end(&mut s);
+        assert!(!end.already_done);
+    }
+
+    // Same name, same size, different bytes: must NOT be treated as the same
+    // file, because the phone deletes its only copy on that answer.
+    let mut req2 = dhabaih_req("IMG_same.jpg", second.len() as u64);
+    req2.sha256 = Some(sha_second);
+    let mut s = connect(h.port);
+    let ok = send_begin(&mut s, &req2);
+    assert!(!ok.already_done, "different bytes must not count as already there");
+    assert_eq!(ok.offset, 0);
+    send_chunk(&mut s, 0, &second);
+    let end = send_end(&mut s);
+    assert_eq!(fs::read(&end.path).unwrap(), second);
+    assert!(end.path.contains("(1)"), "second copy kept apart: {}", end.path);
+
+    // The same bytes again: now it is genuinely already there.
+    let mut req3 = dhabaih_req("IMG_same.jpg", first.len() as u64);
+    req3.sha256 = Some(sha_first);
+    let mut s = connect(h.port);
+    let ok = send_begin(&mut s, &req3);
+    assert!(ok.already_done, "identical bytes are already there");
+}

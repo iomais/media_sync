@@ -128,7 +128,7 @@ impl Store {
         let dir = self.destination_dir(req)?;
         fs::create_dir_all(&dir)?;
 
-        if let Some(existing) = existing_match(&dir, &name, req.size) {
+        if let Some(existing) = existing_match(&dir, &name, req.size, req.sha256.as_deref()) {
             return Ok(BeginOk {
                 offset: req.size,
                 already_done: true,
@@ -183,7 +183,7 @@ impl Store {
 
         let part = self.partial_path(req);
         if !part.exists() {
-            if let Some(existing) = existing_match(&dir, &name, req.size) {
+            if let Some(existing) = existing_match(&dir, &name, req.size, req.sha256.as_deref()) {
                 return Ok(EndOk {
                     path: existing.display().to_string(),
                     size: req.size,
@@ -205,7 +205,7 @@ impl Store {
             }
         }
 
-        if let Some(existing) = existing_match(&dir, &name, req.size) {
+        if let Some(existing) = existing_match(&dir, &name, req.size, req.sha256.as_deref()) {
             let _ = fs::remove_file(&part);
             return Ok(EndOk {
                 path: existing.display().to_string(),
@@ -320,13 +320,23 @@ fn sha256_file(path: &Path) -> Result<String, StoreError> {
     Ok(hex(&hasher.finalize()))
 }
 
-/// A file with the same name and the same size is treated as the same file.
-fn existing_match(dir: &Path, name: &str, size: u64) -> Option<PathBuf> {
+/// A file counts as the same file only when the size matches and, if the phone
+/// sent a fingerprint, the fingerprint matches too. Same name plus same size is
+/// not enough: two different photos can share both, and the phone deletes its
+/// only copy on the strength of this answer.
+fn existing_match(dir: &Path, name: &str, size: u64, sha256: Option<&str>) -> Option<PathBuf> {
     let p = dir.join(name);
-    match fs::metadata(&p) {
-        Ok(m) if m.is_file() && m.len() == size => Some(p),
-        _ => None,
+    let meta = fs::metadata(&p).ok()?;
+    if !meta.is_file() || meta.len() != size {
+        return None;
     }
+    if let Some(want) = sha256 {
+        match sha256_file(&p) {
+            Ok(have) if have.eq_ignore_ascii_case(want) => {}
+            _ => return None,
+        }
+    }
+    Some(p)
 }
 
 /// Never overwrite: a different file with the same name becomes "name (1).jpg".

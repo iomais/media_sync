@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
-import 'core/models.dart';
 import 'core/session.dart';
 import 'core/share_intake.dart';
 import 'core/sync_service.dart';

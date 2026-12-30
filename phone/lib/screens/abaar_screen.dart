@@ -63,7 +63,12 @@ class _AbaarScreenState extends State<AbaarScreen> {
       session: widget.session,
       mode: SyncMode.abaar,
       well: well,
+      doneKey: abaarKey(well),
     );
+    final reason = widget.service.lastError;
+    if (reason != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(reason)));
+    }
   }
 
   @override
@@ -194,8 +199,14 @@ class _AbaarScreenState extends State<AbaarScreen> {
                     thickness: 1,
                     color: Color(0xFFEDF2ED),
                   ),
-                  itemBuilder: (context, index) =>
-                      FileRow(item: widget.session.items[index]),
+                  itemBuilder: (context, index) {
+                    final item = widget.session.items[index];
+                    final key = well == null ? null : abaarKey(well);
+                    return FileRow(
+                      item: item,
+                      doneHere: key != null && item.isDoneFor(key),
+                    );
+                  },
                 ),
               ),
             ),
