@@ -1,10 +1,13 @@
-import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
+import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+import '../core/models.dart';
 import '../theme.dart';
 
-/// اختيار الملفات: بيفتح جاليري التليفون، وبعدها بيعرض اللي اتحدد
-/// عشان يشيل منه أو يأكّد.
+/// اختيار الملفات من الجاليري: صور وفيديو، تحديد متعدد.
+/// بيرجع قائمة MediaItem فيها الملف الأصلي وتاريخه الحقيقي ومعرّفه في الجاليري.
 class PickerScreen extends StatefulWidget {
   const PickerScreen({super.key});
 
@@ -13,102 +16,136 @@ class PickerScreen extends StatefulWidget {
 }
 
 class _PickerScreenState extends State<PickerScreen> {
-  final ImagePicker _picker = ImagePicker();
+  final List<AssetEntity> _assets = [];
   final Set<String> _selected = <String>{};
-  List<XFile> _files = const [];
+  final ScrollController _scroll = ScrollController();
+
+  AssetPathEntity? _all;
+  int _page = 0;
+  bool _hasMore = true;
   bool _loading = true;
+  bool _denied = false;
+  bool _busy = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _pick());
+    _scroll.addListener(_maybeLoadMore);
+    _init();
   }
 
-  Future<void> _pick() async {
-    try {
-      final files = await _picker.pickMultipleMedia();
-      if (!mounted) return;
-      if (files.isEmpty) {
-        Navigator.of(context).pop<List<String>>();
-        return;
-      }
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _init() async {
+    final permission = await PhotoManager.requestPermissionExtend();
+    if (!permission.hasAccess) {
       setState(() {
-        _files = files;
-        _selected
-          ..clear()
-          ..addAll(files.map((f) => f.path));
         _loading = false;
+        _denied = true;
       });
-    } catch (_) {
-      if (mounted) Navigator.of(context).pop<List<String>>();
+      return;
+    }
+    final paths = await PhotoManager.getAssetPathList(
+      type: RequestType.common,
+      onlyAll: true,
+    );
+    if (paths.isEmpty) {
+      setState(() => _loading = false);
+      return;
+    }
+    _all = paths.first;
+    await _loadPage();
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _loadPage() async {
+    final all = _all;
+    if (all == null || !_hasMore) return;
+    final items = await all.getAssetListPaged(page: _page, size: 60);
+    if (items.isEmpty) {
+      _hasMore = false;
+      return;
+    }
+    _page++;
+    if (mounted) setState(() => _assets.addAll(items));
+  }
+
+  void _maybeLoadMore() {
+    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 400) {
+      _loadPage();
     }
   }
 
-  void _toggle(XFile file) {
+  void _toggle(AssetEntity asset) {
     setState(() {
-      if (_selected.contains(file.path)) {
-        _selected.remove(file.path);
+      if (_selected.contains(asset.id)) {
+        _selected.remove(asset.id);
       } else {
-        _selected.add(file.path);
+        _selected.add(asset.id);
       }
     });
   }
 
-  bool _isVideo(XFile file) {
-    final name = file.name.toLowerCase();
-    return name.endsWith('.mp4') ||
-        name.endsWith('.mov') ||
-        name.endsWith('.3gp') ||
-        name.endsWith('.mkv') ||
-        name.endsWith('.avi') ||
-        name.endsWith('.webm') ||
-        name.endsWith('.m4v');
-  }
-
-  void _confirm() {
-    final ordered = _files
-        .where((f) => _selected.contains(f.path))
-        .map((f) => f.path)
-        .toList();
-    Navigator.of(context).pop<List<String>>(ordered);
+  Future<void> _confirm() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final chosen = _assets.where((a) => _selected.contains(a.id)).toList();
+    final out = <MediaItem>[];
+    for (final asset in chosen) {
+      final file = await asset.originFile;
+      if (file == null) continue;
+      final name = asset.title ?? file.uri.pathSegments.last;
+      out.add(
+        MediaItem(
+          path: file.path,
+          name: name,
+          size: await file.length(),
+          fileDate: asset.createDateTime,
+          isVideo: asset.type == AssetType.video,
+          assetId: asset.id,
+        ),
+      );
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop<List<MediaItem>>(out);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('الملفات'),
-        actions: [
-          IconButton(
-            onPressed: _loading ? null : _pick,
-            icon: const Icon(Icons.add_rounded),
-            color: AppColors.green,
-          ),
-          const SizedBox(width: 6),
-        ],
-      ),
+      appBar: AppBar(title: const Text('الملفات')),
       body: _loading
           ? const SizedBox.shrink()
-          : GridView.builder(
-              padding: const EdgeInsets.all(10),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                mainAxisSpacing: 6,
-                crossAxisSpacing: 6,
-              ),
-              itemCount: _files.length,
-              itemBuilder: (context, index) {
-                final file = _files[index];
-                final selected = _selected.contains(file.path);
-                return _Tile(
-                  file: file,
-                  selected: selected,
-                  isVideo: _isVideo(file),
-                  onTap: () => _toggle(file),
-                );
-              },
-            ),
-      bottomNavigationBar: _loading
+          : _denied
+              ? Center(
+                  child: TextButton(
+                    onPressed: () => PhotoManager.openSetting(),
+                    child: const Text('فتح إعدادات الصلاحيات'),
+                  ),
+                )
+              : GridView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.all(10),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    mainAxisSpacing: 6,
+                    crossAxisSpacing: 6,
+                  ),
+                  itemCount: _assets.length,
+                  itemBuilder: (context, index) {
+                    final asset = _assets[index];
+                    return _Tile(
+                      asset: asset,
+                      selected: _selected.contains(asset.id),
+                      onTap: () => _toggle(asset),
+                    );
+                  },
+                ),
+      bottomNavigationBar: _loading || _denied
           ? null
           : Container(
               height: 86,
@@ -123,7 +160,7 @@ class _PickerScreenState extends State<PickerScreen> {
                     child: SizedBox(
                       height: 52,
                       child: FilledButton(
-                        onPressed: _selected.isEmpty ? null : _confirm,
+                        onPressed: _selected.isEmpty || _busy ? null : _confirm,
                         child: Text('تم (${_selected.length})'),
                       ),
                     ),
@@ -136,20 +173,15 @@ class _PickerScreenState extends State<PickerScreen> {
 }
 
 class _Tile extends StatelessWidget {
-  const _Tile({
-    required this.file,
-    required this.selected,
-    required this.isVideo,
-    required this.onTap,
-  });
+  const _Tile({required this.asset, required this.selected, required this.onTap});
 
-  final XFile file;
+  final AssetEntity asset;
   final bool selected;
-  final bool isVideo;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final isVideo = asset.type == AssetType.video;
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -161,14 +193,25 @@ class _Tile extends StatelessWidget {
             width: 2.5,
           ),
         ),
+        clipBehavior: Clip.antiAlias,
         child: Stack(
+          fit: StackFit.expand,
           children: [
-            Center(
-              child: Icon(
-                isVideo ? Icons.play_circle_outline : Icons.image_outlined,
-                size: 26,
-                color: selected ? AppColors.green : const Color(0xFFA3AFA6),
-              ),
+            FutureBuilder<Uint8List?>(
+              future: asset.thumbnailDataWithSize(const ThumbnailSize(300, 300)),
+              builder: (context, snapshot) {
+                final bytes = snapshot.data;
+                if (bytes == null) {
+                  return Center(
+                    child: Icon(
+                      isVideo ? Icons.play_circle_outline : Icons.image_outlined,
+                      size: 26,
+                      color: selected ? AppColors.green : const Color(0xFFA3AFA6),
+                    ),
+                  );
+                }
+                return Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true);
+              },
             ),
             if (isVideo)
               Positioned(

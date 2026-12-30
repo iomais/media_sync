@@ -155,6 +155,16 @@ fn handle_conn(
                             size: req.size,
                             destination: ok.destination.clone(),
                         });
+                        // الملف موجود خلاص على الكمبيوتر: نقوله «تم النقل» على طول
+                        // بدل ما يفضل متعلّق في القائمة.
+                        if ok.already_done {
+                            let _ = events.send(Event::Done {
+                                name: req.name.clone(),
+                                path: ok.destination.clone(),
+                                size: req.size,
+                                already_done: true,
+                            });
+                        }
                         proto::write_json(&mut stream, kind::BEGIN_OK, &ok)?;
                         current = Some(req);
                     }

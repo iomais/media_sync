@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import '../core/session.dart';
 import '../core/sync_service.dart';
 import '../theme.dart';
 import '../widgets/file_row.dart';
@@ -37,11 +38,11 @@ class _DhabaihScreenState extends State<DhabaihScreen> {
   }
 
   Future<void> _addFiles() async {
-    final picked = await Navigator.of(context).push<List<String>>(
+    final picked = await Navigator.of(context).push<List<MediaItem>>(
       MaterialPageRoute(builder: (_) => const PickerScreen()),
     );
     if (picked == null || picked.isEmpty) return;
-    widget.session.addAll(await SyncService.itemsFromPaths(picked));
+    widget.session.addAll(picked);
   }
 
   Future<void> _send() async {
@@ -189,14 +190,13 @@ class _DhabaihScreenState extends State<DhabaihScreen> {
               child: SizedBox(
                 height: 52,
                 child: FilledButton(
-                  onPressed: sending || widget.session.isEmpty ? null : _send,
-                  child: sending
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Text('إرسال'),
+                  onPressed: sending
+                      ? widget.service.cancel
+                      : (widget.session.isEmpty ? null : _send),
+                  style: sending
+                      ? FilledButton.styleFrom(backgroundColor: AppColors.danger)
+                      : null,
+                  child: Text(sending ? 'إلغاء' : 'إرسال'),
                 ),
               ),
             ),

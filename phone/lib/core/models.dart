@@ -15,18 +15,25 @@ class MediaItem {
     required this.size,
     required this.fileDate,
     required this.isVideo,
+    this.assetId,
     this.state = ItemState.pending,
     this.progress = 0,
     this.message,
   });
 
+  /// مسار الملف اللي بيتبعت. لما الملف مختار من الجاليري، ده الملف الأصلي.
   final String path;
   final String name;
   final int size;
 
-  /// تاريخ الملف نفسه، هو اللي بيحدد مجلد اليوم في ذبائح.
+  /// تاريخ الملف الحقيقي (من الجاليري، أو من اسم الملف)، هو اللي بيحدد
+  /// مجلد اليوم في ذبائح.
   final DateTime fileDate;
   final bool isVideo;
+
+  /// معرّف الأصل في الجاليري. موجود لما الملف مختار من الجاليري، وبيكون
+  /// null للملفات اللي جاية من المشاركة.
+  final String? assetId;
 
   ItemState state;
   double progress;

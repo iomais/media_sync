@@ -26,8 +26,8 @@ ThemeData buildTheme() {
       primary: AppColors.green,
       surface: AppColors.card,
     ),
-    fontFamily: 'Cairo',
     textTheme: base.textTheme.apply(
+      fontFamily: 'Cairo',
       bodyColor: AppColors.ink,
       displayColor: AppColors.ink,
     ),

@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import 'discovery.dart';
 import 'models.dart';
+import 'session.dart';
 import 'protocol.dart';
 
 /// اللي التطبيق بيعمله دلوقتي.
@@ -157,6 +158,23 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// تاريخ الملف من اسمه (IMG_20261230_101500.jpg) — للملفات اللي جاية من
+  /// المشاركة، لأن نسختها المؤقتة تاريخها بيبقى وقت المشاركة نفسه.
+  static DateTime? dateFromName(String name) {
+    final match = RegExp(r'(20\d{2})(\d{2})(\d{2})[_\- ]?(\d{2})(\d{2})(\d{2})')
+        .firstMatch(name);
+    if (match == null) return null;
+    final year = int.parse(match[1]!);
+    final month = int.parse(match[2]!);
+    final day = int.parse(match[3]!);
+    final hour = int.parse(match[4]!);
+    final minute = int.parse(match[5]!);
+    final second = int.parse(match[6]!);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    if (hour > 23 || minute > 59 || second > 59) return null;
+    return DateTime(year, month, day, hour, minute, second);
+  }
+
   /// بتبني عنصر من مسار ملف على التليفون.
   static Future<MediaItem?> itemFromPath(String path) async {
     final file = File(path);
@@ -169,7 +187,7 @@ class SyncService extends ChangeNotifier {
       path: path,
       name: name,
       size: stat.size,
-      fileDate: stat.modified,
+      fileDate: dateFromName(name) ?? stat.modified,
       isVideo: videoExts.contains(ext),
     );
   }

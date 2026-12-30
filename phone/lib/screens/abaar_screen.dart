@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/models.dart';
+import '../core/session.dart';
 import '../core/sync_service.dart';
 import '../theme.dart';
 import '../widgets/file_row.dart';
@@ -48,11 +49,11 @@ class _AbaarScreenState extends State<AbaarScreen> {
   }
 
   Future<void> _addFiles() async {
-    final picked = await Navigator.of(context).push<List<String>>(
+    final picked = await Navigator.of(context).push<List<MediaItem>>(
       MaterialPageRoute(builder: (_) => const PickerScreen()),
     );
     if (picked == null || picked.isEmpty) return;
-    widget.session.addAll(await SyncService.itemsFromPaths(picked));
+    widget.session.addAll(picked);
   }
 
   Future<void> _send() async {
@@ -238,14 +239,13 @@ class _AbaarScreenState extends State<AbaarScreen> {
               child: SizedBox(
                 height: 52,
                 child: FilledButton(
-                  onPressed: sending || well == null || widget.session.isEmpty ? null : _send,
-                  child: sending
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : Text(well == null ? 'إرسال' : 'إرسال إلى $well'),
+                  onPressed: sending
+                      ? widget.service.cancel
+                      : (well == null || widget.session.isEmpty ? null : _send),
+                  style: sending
+                      ? FilledButton.styleFrom(backgroundColor: AppColors.danger)
+                      : null,
+                  child: Text(sending ? 'إلغاء' : (well == null ? 'إرسال' : 'إرسال إلى $well')),
                 ),
               ),
             ),

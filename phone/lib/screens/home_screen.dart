@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import '../core/session.dart';
 import '../core/sync_service.dart';
 import '../theme.dart';
 import 'abaar_screen.dart';
@@ -39,12 +40,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openPicker() async {
-    final picked = await Navigator.of(context).push<List<String>>(
+    final picked = await Navigator.of(context).push<List<MediaItem>>(
       MaterialPageRoute(builder: (_) => const PickerScreen()),
     );
     if (picked == null || picked.isEmpty) return;
-    final items = await SyncService.itemsFromPaths(picked);
-    widget.session.addAll(items);
+    widget.session.addAll(picked);
   }
 
   Future<void> _openMode(SyncMode mode) async {
