@@ -1,0 +1,109 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+body{width:1040px;height:680px;background:var(--bg);overflow:hidden}
+.win{width:1040px;height:680px;display:flex;flex-direction:column;background:var(--bg);border:1px solid #c9d5cf}
+.tb{height:48px;flex:none;background:var(--green);color:#fff;display:flex;align-items:center}
+.brand{display:flex;align-items:center;gap:10px;padding:0 16px;height:100%}
+.logo{width:26px;height:26px;border-radius:7px;background:rgba(255,255,255,.16);display:flex;align-items:center;justify-content:center}
+.brand .nm{font-size:14.5px;font-weight:600;letter-spacing:.2px}
+.sp{flex:1}
+.tbtn{width:46px;height:48px;display:flex;align-items:center;justify-content:center;color:#eaf3ef}
+.tbtn.close{color:#fff}
+.gear{width:46px;height:48px;display:flex;align-items:center;justify-content:center;color:#dfeee8}
+.body{flex:1;padding:18px 20px 20px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.folders{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.fcard{background:#fff;border:1px solid var(--line);border-radius:14px;padding:13px 15px;display:flex;align-items:center;gap:14px}
+.fcard .lab{font-size:12.5px;color:var(--muted);font-weight:600}
+.fcard .p{font-size:13.5px;font-weight:700;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fcard .chg{flex:none;height:36px;padding:0 16px;border:1px solid var(--line2);border-radius:9px;background:#fff;
+ font-family:inherit;font-size:13px;font-weight:700;color:var(--green);display:flex;align-items:center}
+.hrow{display:flex;align-items:center;justify-content:space-between}
+.hrow .h{font-size:16px;font-weight:700}
+.pill{display:flex;align-items:center;gap:8px;background:var(--mintbg);color:var(--green);font-size:12.5px;
+ font-weight:700;padding:6px 13px;border-radius:999px}
+.pill .dot{width:7px;height:7px;border-radius:50%;background:var(--mint);box-shadow:0 0 0 3px rgba(46,125,50,.18)}
+.tbl{background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;flex:1;display:flex;flex-direction:column}
+.thead,.trow{display:grid;grid-template-columns:1fr 100px 1fr 160px;align-items:center;gap:14px;padding:0 18px}
+.thead{height:38px;background:#fafcfb;border-bottom:1px solid #eef3f0;font-size:12px;font-weight:700;color:var(--muted)}
+.trow{height:62px;border-bottom:1px solid #f1f5f3}
+.trow:last-child{border-bottom:none}
+.fcell{display:flex;align-items:center;gap:10px;min-width:0}
+.fico{width:34px;height:34px;border-radius:9px;background:#eef2f0;color:#8b9a93;display:flex;align-items:center;justify-content:center;flex:none}
+.fn{font-size:13px;font-weight:600;direction:ltr;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sz{font-size:12.5px;color:#4b5b53;font-weight:600;text-align:right}
+.dest{display:block;padding:0;border:0;font-size:12.5px;font-weight:600;color:#3d4d45;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st{font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:7px}
+.st.ok{color:var(--green)}
+.st.run{color:var(--warn)}
+.mini{width:52px;height:4px;border-radius:2px;background:#e9efec;overflow:hidden;flex:none;display:flex}
+.mini>i{display:block;height:100%;background:var(--run)}
+</style></head><body>
+<div class="win">
+  <div class="tb">
+    <div class="brand">
+      <div class="logo"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v9"/><path d="m8.5 9 3.5 3.5L15.5 9"/><path d="M4.5 15.5v2.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2.5"/></svg></div>
+      <div class="nm">استقبال الوسائط</div>
+    </div>
+    <div class="sp"></div>
+    <div class="gear"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z"/></svg></div>
+    <div class="tbtn"><svg width="11" height="11" viewBox="0 0 11 11" stroke="currentColor" stroke-width="1.1"><path d="M1 5.5h9"/></svg></div>
+    <div class="tbtn"><svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="1.2" y="1.2" width="8.6" height="8.6"/></svg></div>
+    <div class="tbtn close"><svg width="11" height="11" viewBox="0 0 11 11" stroke="currentColor" stroke-width="1.2"><path d="M1.4 1.4l8.2 8.2M9.6 1.4L1.4 9.6"/></svg></div>
+  </div>
+  <div class="body">
+    <div class="folders">
+      <div class="fcard">
+        <div style="flex:1;min-width:0"><div class="lab">مجلد الذبائح</div><div class="p"><bdi>D:</bdi>\<bdi>المؤسسة</bdi>\<bdi>ذبائح</bdi></div></div>
+        <div class="chg">تغيير</div>
+      </div>
+      <div class="fcard">
+        <div style="flex:1;min-width:0"><div class="lab">مجلد الآبار</div><div class="p"><bdi>D:</bdi>\<bdi>المؤسسة</bdi>\<bdi>آبار</bdi></div></div>
+        <div class="chg">تغيير</div>
+      </div>
+    </div>
+    <div class="hrow">
+      <div class="h">الملفات المستلمة</div>
+      <div class="pill"><span class="dot"></span> متصل بالهاتف</div>
+    </div>
+    <div class="tbl">
+      <div class="thead"><div>الملف</div><div>الحجم</div><div>الوجهة</div><div>الحالة</div></div>
+      <div class="trow">
+        <div class="fcell"><div class="fico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.6" cy="9.6" r="1.5"/><path d="m3.6 17 4.4-4.4 3.2 3.2 2.7-2.5 5 4.7"/></svg></div><div class="fn">IMG_20261230_101500.jpg</div></div>
+        <div class="sz" dir="ltr">3.4 MB</div>
+        <div class="dest" dir="ltr"><bdi>ذبائح</bdi>\<bdi>30-12-2026</bdi></div>
+        <div class="st ok"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg> تم النقل</div>
+      </div>
+      <div class="trow">
+        <div class="fcell"><div class="fico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m10 9.2 5 2.8-5 2.8V9.2Z"/></svg></div><div class="fn">VID_20261230_101632.mp4</div></div>
+        <div class="sz" dir="ltr">42.7 MB</div>
+        <div class="dest" dir="ltr"><bdi>ذبائح</bdi>\<bdi>30-12-2026</bdi></div>
+        <div class="st run">جارٍ النقل<div class="mini"><i style="width:64%"></i></div></div>
+      </div>
+      <div class="trow">
+        <div class="fcell"><div class="fico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.6" cy="9.6" r="1.5"/><path d="m3.6 17 4.4-4.4 3.2 3.2 2.7-2.5 5 4.7"/></svg></div><div class="fn">IMG_20261230_104212.jpg</div></div>
+        <div class="sz" dir="ltr">2.9 MB</div>
+        <div class="dest" dir="ltr"><bdi>آبار</bdi>\<bdi>Media</bdi>\<bdi>Well No.251</bdi></div>
+        <div class="st ok"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg> تم النقل</div>
+      </div>
+      <div class="trow">
+        <div class="fcell"><div class="fico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m10 9.2 5 2.8-5 2.8V9.2Z"/></svg></div><div class="fn">VID_20261230_110530.mp4</div></div>
+        <div class="sz" dir="ltr">58.1 MB</div>
+        <div class="dest" dir="ltr"><bdi>آبار</bdi>\<bdi>Media</bdi>\<bdi>Well No.251</bdi></div>
+        <div class="st ok"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg> تم النقل</div>
+      </div>
+      <div class="trow">
+        <div class="fcell"><div class="fico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.6" cy="9.6" r="1.5"/><path d="m3.6 17 4.4-4.4 3.2 3.2 2.7-2.5 5 4.7"/></svg></div><div class="fn">IMG_20261230_111530.jpg</div></div>
+        <div class="sz" dir="ltr">71.2 MB</div>
+        <div class="dest" dir="ltr"><bdi>ذبائح</bdi>\<bdi>30-12-2026</bdi></div>
+        <div class="st ok"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg> تم النقل</div>
+      </div>
+      <div class="trow">
+        <div class="fcell"><div class="fico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.6" cy="9.6" r="1.5"/><path d="m3.6 17 4.4-4.4 3.2 3.2 2.7-2.5 5 4.7"/></svg></div><div class="fn">IMG_20261230_112240.jpg</div></div>
+        <div class="sz" dir="ltr">3.1 MB</div>
+        <div class="dest" dir="ltr"><bdi>ذبائح</bdi>\<bdi>30-12-2026</bdi></div>
+        <div class="st ok"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg> تم النقل</div>
+      </div>
+    </div>
+  </div>
+</div>
+</body></html>

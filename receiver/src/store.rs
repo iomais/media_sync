@@ -1,0 +1,353 @@
+//! Folder routing, resume and the confirmation check.
+//!
+//! A transfer lives in `<root>/.partial/<transfer id>.part` until its last byte
+//! arrives, then it is verified and moved into its destination folder. Both
+//! paths sit under the same root, so the move is a rename on the same volume.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::RwLock;
+
+use sha2::{Digest, Sha256};
+
+use crate::proto::{Begin, BeginOk, EndOk, Target, MAX_CHUNK};
+
+#[derive(Debug)]
+pub enum StoreError {
+    /// The request cannot be accepted (bad day, bad well, bad name, size mismatch...).
+    Bad(String),
+    Io(String),
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StoreError::Bad(m) => write!(f, "{}", m),
+            StoreError::Io(m) => write!(f, "{}", m),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+impl From<std::io::Error> for StoreError {
+    fn from(e: std::io::Error) -> Self {
+        StoreError::Io(e.to_string())
+    }
+}
+
+pub struct Store {
+    roots: RwLock<Roots>,
+}
+
+#[derive(Clone, Debug)]
+struct Roots {
+    dhabaih: PathBuf,
+    abaar: PathBuf,
+}
+
+impl Store {
+    pub fn new(dhabaih_root: PathBuf, abaar_root: PathBuf) -> Self {
+        Self {
+            roots: RwLock::new(Roots {
+                dhabaih: dhabaih_root,
+                abaar: abaar_root,
+            }),
+        }
+    }
+
+    /// The two roots can be changed while the receiver is running: a file that
+    /// arrives afterwards goes to the new folder.
+    pub fn set_roots(&self, dhabaih_root: PathBuf, abaar_root: PathBuf) {
+        if let Ok(mut guard) = self.roots.write() {
+            guard.dhabaih = dhabaih_root;
+            guard.abaar = abaar_root;
+        }
+    }
+
+    pub fn roots(&self) -> (PathBuf, PathBuf) {
+        let guard = self.roots.read().unwrap_or_else(|e| e.into_inner());
+        (guard.dhabaih.clone(), guard.abaar.clone())
+    }
+
+    fn root(&self, target: Target) -> PathBuf {
+        let guard = self.roots.read().unwrap_or_else(|e| e.into_inner());
+        match target {
+            Target::Dhabaih => guard.dhabaih.clone(),
+            Target::Abaar => guard.abaar.clone(),
+        }
+    }
+
+    /// Folder a file lands in, created if missing.
+    pub fn destination_dir(&self, req: &Begin) -> Result<PathBuf, StoreError> {
+        match req.target {
+            Target::Dhabaih => {
+                let day = req
+                    .day
+                    .as_deref()
+                    .ok_or_else(|| StoreError::Bad("missing day".to_string()))?;
+                if !valid_day(day) {
+                    return Err(StoreError::Bad("invalid day".to_string()));
+                }
+                Ok(self.root(Target::Dhabaih).join(day))
+            }
+            Target::Abaar => {
+                let well = req
+                    .well
+                    .ok_or_else(|| StoreError::Bad("missing well".to_string()))?;
+                if well == 0 || well > 999_999 {
+                    return Err(StoreError::Bad("invalid well".to_string()));
+                }
+                Ok(self
+                    .root(Target::Abaar)
+                    .join("Media")
+                    .join(format!("Well No.{}", well)))
+            }
+        }
+    }
+
+    fn partial_dir(&self, target: Target) -> PathBuf {
+        self.root(target).join(".partial")
+    }
+
+    fn partial_path(&self, req: &Begin) -> PathBuf {
+        self.partial_dir(req.target)
+            .join(format!("{}.part", part_key(&req.transfer_id)))
+    }
+
+    /// Accept a file, and say how many bytes the PC already has.
+    pub fn begin(&self, req: &Begin) -> Result<BeginOk, StoreError> {
+        if req.size == 0 {
+            return Err(StoreError::Bad("empty file".to_string()));
+        }
+        let name = safe_name(&req.name)?;
+        let dir = self.destination_dir(req)?;
+        fs::create_dir_all(&dir)?;
+
+        if let Some(existing) = existing_match(&dir, &name, req.size) {
+            return Ok(BeginOk {
+                offset: req.size,
+                already_done: true,
+                destination: existing.display().to_string(),
+            });
+        }
+
+        let part = self.partial_path(req);
+        if let Some(parent) = part.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut offset = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+        if offset > req.size {
+            let _ = fs::remove_file(&part);
+            offset = 0;
+        }
+        OpenOptions::new().create(true).append(true).open(&part)?;
+        Ok(BeginOk {
+            offset,
+            already_done: false,
+            destination: dir.join(&name).display().to_string(),
+        })
+    }
+
+    /// Append one chunk. Returns the new total. A chunk may not leave a gap.
+    pub fn write_chunk(&self, req: &Begin, offset: u64, data: &[u8]) -> Result<u64, StoreError> {
+        if data.len() > MAX_CHUNK {
+            return Err(StoreError::Bad("chunk too large".to_string()));
+        }
+        if offset + data.len() as u64 > req.size {
+            return Err(StoreError::Bad("chunk past end of file".to_string()));
+        }
+        let part = self.partial_path(req);
+        let mut f = OpenOptions::new().read(true).write(true).open(&part)?;
+        let have = f.metadata()?.len();
+        if offset > have {
+            return Err(StoreError::Bad(format!("gap: pc has {}, asked {}", have, offset)));
+        }
+        f.seek(SeekFrom::Start(offset))?;
+        f.write_all(data)?;
+        f.flush()?;
+        Ok(offset + data.len() as u64)
+    }
+
+    /// Verify the whole file and move it into place. This is the only place a
+    /// file is reported as received, and the phone only marks a file «تم النقل»
+    /// on the answer to this call.
+    pub fn finish(&self, req: &Begin) -> Result<EndOk, StoreError> {
+        let name = safe_name(&req.name)?;
+        let dir = self.destination_dir(req)?;
+        fs::create_dir_all(&dir)?;
+
+        let part = self.partial_path(req);
+        if !part.exists() {
+            if let Some(existing) = existing_match(&dir, &name, req.size) {
+                return Ok(EndOk {
+                    path: existing.display().to_string(),
+                    size: req.size,
+                    already_done: true,
+                });
+            }
+            return Err(StoreError::Bad("no partial file on pc".to_string()));
+        }
+
+        let got = fs::metadata(&part)?.len();
+        if got != req.size {
+            return Err(StoreError::Bad(format!("size {} of {}", got, req.size)));
+        }
+        if let Some(want) = req.sha256.as_deref() {
+            let have = sha256_file(&part)?;
+            if !have.eq_ignore_ascii_case(want) {
+                let _ = fs::remove_file(&part);
+                return Err(StoreError::Bad("sha256 mismatch".to_string()));
+            }
+        }
+
+        if let Some(existing) = existing_match(&dir, &name, req.size) {
+            let _ = fs::remove_file(&part);
+            return Ok(EndOk {
+                path: existing.display().to_string(),
+                size: req.size,
+                already_done: true,
+            });
+        }
+
+        let final_path = unique_path(&dir, &name);
+        fs::rename(&part, &final_path)?;
+        let written = fs::metadata(&final_path)?.len();
+        if written != req.size {
+            return Err(StoreError::Bad("verify failed after move".to_string()));
+        }
+        Ok(EndOk {
+            path: final_path.display().to_string(),
+            size: written,
+            already_done: false,
+        })
+    }
+}
+
+/// `DD-MM-YYYY`, exactly. The phone sends the day of the file, not of the send.
+pub fn valid_day(day: &str) -> bool {
+    let b = day.as_bytes();
+    if b.len() != 10 {
+        return false;
+    }
+    if b[2] != b'-' || b[5] != b'-' {
+        return false;
+    }
+    b.iter()
+        .enumerate()
+        .all(|(i, c)| i == 2 || i == 5 || c.is_ascii_digit())
+}
+
+/// A file name that is safe on Windows: no separators, no reserved characters,
+/// no trailing dots or spaces.
+pub fn safe_name(raw: &str) -> Result<String, StoreError> {
+    let last = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    if last.is_empty() || last == "." || last == ".." {
+        return Err(StoreError::Bad("bad name".to_string()));
+    }
+    let mut out = String::with_capacity(last.len());
+    for ch in last.chars() {
+        let bad = ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*');
+        out.push(if bad { '_' } else { ch });
+    }
+    let trimmed = out.trim_end_matches([' ', '.']).to_string();
+    if trimmed.is_empty() {
+        return Err(StoreError::Bad("bad name".to_string()));
+    }
+    Ok(truncate_name(&trimmed, 120))
+}
+
+fn truncate_name(name: &str, max: usize) -> String {
+    if name.chars().count() <= max {
+        return name.to_string();
+    }
+    let path = Path::new(name);
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file")
+        .to_string();
+    let keep = max.saturating_sub(ext.chars().count() + 1);
+    let short: String = stem.chars().take(keep).collect();
+    if ext.is_empty() {
+        short
+    } else {
+        format!("{}.{}", short, ext)
+    }
+}
+
+/// The partial file name. Anything that is not a plain token is hashed so the
+/// phone cannot talk the PC into a path of its choosing.
+fn part_key(transfer_id: &str) -> String {
+    let plain = !transfer_id.is_empty()
+        && transfer_id.len() <= 64
+        && transfer_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if plain {
+        return transfer_id.to_string();
+    }
+    let mut h = Sha256::new();
+    h.update(transfer_id.as_bytes());
+    let full = hex(&h.finalize());
+    full[..32].to_string()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push_str(&format!("{:02x}", b));
+    }
+    s
+}
+
+fn sha256_file(path: &Path) -> Result<String, StoreError> {
+    let mut f = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex(&hasher.finalize()))
+}
+
+/// A file with the same name and the same size is treated as the same file.
+fn existing_match(dir: &Path, name: &str, size: u64) -> Option<PathBuf> {
+    let p = dir.join(name);
+    match fs::metadata(&p) {
+        Ok(m) if m.is_file() && m.len() == size => Some(p),
+        _ => None,
+    }
+}
+
+/// Never overwrite: a different file with the same name becomes "name (1).jpg".
+fn unique_path(dir: &Path, name: &str) -> PathBuf {
+    let candidate = dir.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path = Path::new(name);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file")
+        .to_string();
+    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_string());
+    for i in 1..10_000u32 {
+        let fname = match &ext {
+            Some(e) => format!("{} ({}).{}", stem, i, e),
+            None => format!("{} ({})", stem, i),
+        };
+        let p = dir.join(&fname);
+        if !p.exists() {
+            return p;
+        }
+    }
+    candidate
+}

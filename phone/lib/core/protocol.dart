@@ -1,0 +1,264 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
+import 'models.dart';
+
+/// منفذ النقل على الكمبيوتر.
+const int kTcpPort = 47821;
+
+/// منفذ البحث عن الكمبيوتر.
+const int kDiscoveryPort = 47820;
+
+const String kDiscoveryProbe = 'MSYN?';
+const String kDiscoveryReply = 'MSYN!';
+
+/// نسخة البروتوكول.
+const int kProtocolVersion = 1;
+
+/// حجم الجزء الواحد.
+const int kChunkSize = 1024 * 1024;
+
+const int _kHello = 0x01;
+const int _kHelloOk = 0x81;
+const int _kBegin = 0x02;
+const int _kBeginOk = 0x82;
+const int _kChunk = 0x03;
+const int _kChunkOk = 0x83;
+const int _kEnd = 0x04;
+const int _kEndOk = 0x84;
+const int _kError = 0x85;
+
+class SyncError implements Exception {
+  SyncError(this.code, this.message);
+
+  final String code;
+  final String message;
+
+  @override
+  String toString() => 'SyncError($code): $message';
+}
+
+/// نتيجة قبول ملف على الكمبيوتر.
+class BeginResult {
+  BeginResult({required this.offset, required this.alreadyDone, required this.destination});
+
+  final int offset;
+  final bool alreadyDone;
+  final String destination;
+}
+
+/// عميل النقل: اتصال واحد لكل ملف، ويكمّل من النقطة اللي وقف عندها.
+class TransferClient {
+  TransferClient({required this.host, this.port = kTcpPort});
+
+  final String host;
+  final int port;
+
+  Socket? _socket;
+  StreamIterator<List<int>>? _iterator;
+  List<int> _buffer = const [];
+  int _position = 0;
+
+  Future<void> connect() async {
+    final socket = await Socket.connect(host, port, timeout: const Duration(seconds: 8));
+    socket.setOption(SocketOption.tcpNoDelay, true);
+    _socket = socket;
+    _iterator = StreamIterator<List<int>>(socket);
+    _buffer = const [];
+    _position = 0;
+
+    await _writeJson(_kHello, {
+      'version': kProtocolVersion,
+      'device': Platform.operatingSystem,
+    });
+    final (kind, body) = await _readFrame();
+    if (kind != _kHelloOk) {
+      throw SyncError('hello', utf8.decode(body, allowMalformed: true));
+    }
+  }
+
+  Future<void> close() async {
+    await _socket?.close();
+    _socket = null;
+    _iterator = null;
+  }
+
+  /// إرسال ملف واحد. [onProgress] بتتنادى من 0 لـ 1.
+  Future<void> sendFile(
+    MediaItem item, {
+    required SyncMode mode,
+    int? well,
+    void Function(double progress)? onProgress,
+  }) async {
+    final file = File(item.path);
+    final size = await file.length();
+    if (size == 0) {
+      throw SyncError('file', 'الملف فارغ');
+    }
+
+    final digest = await _sha256OfFile(file);
+    final request = <String, dynamic>{
+      'transfer_id': await transferIdFor(file, size),
+      'target': mode == SyncMode.dhabaih ? 'dhabaih' : 'abaar',
+      'name': item.name,
+      'size': size,
+      'sha256': digest,
+    };
+    if (mode == SyncMode.dhabaih) {
+      request['day'] = item.dayLabel;
+    } else {
+      request['well'] = well;
+    }
+
+    await _writeJson(_kBegin, request);
+    final (beginKind, beginBody) = await _readFrame();
+    if (beginKind == _kError) _throwServer(beginBody);
+    if (beginKind != _kBeginOk) {
+      throw SyncError('begin', 'رد غير متوقع من الكمبيوتر');
+    }
+    final begin = _parseBegin(beginBody);
+    if (begin.alreadyDone) {
+      onProgress?.call(1);
+      return;
+    }
+
+    var offset = begin.offset;
+    final raf = await file.open();
+    try {
+      await raf.setPosition(offset);
+      while (offset < size) {
+        final remaining = size - offset;
+        final want = remaining < kChunkSize ? remaining : kChunkSize;
+        final data = await raf.read(want);
+        if (data.isEmpty) {
+          throw SyncError('file', 'الملف اتغيّر أثناء النقل');
+        }
+        final payload = Uint8List(8 + data.length);
+        ByteData.view(payload.buffer).setUint64(0, offset, Endian.big);
+        payload.setRange(8, payload.length, data);
+        await _writeFrame(_kChunk, payload);
+
+        final (chunkKind, chunkBody) = await _readFrame();
+        if (chunkKind == _kError) _throwServer(chunkBody);
+        if (chunkKind != _kChunkOk) {
+          throw SyncError('chunk', 'رد غير متوقع من الكمبيوتر');
+        }
+        final map = jsonDecode(utf8.decode(chunkBody)) as Map<String, dynamic>;
+        offset = (map['offset'] as num).toInt();
+        onProgress?.call(size == 0 ? 1 : offset / size);
+      }
+    } finally {
+      await raf.close();
+    }
+
+    await _writeFrame(_kEnd, const <int>[]);
+    final (endKind, endBody) = await _readFrame();
+    if (endKind == _kError) _throwServer(endBody);
+    if (endKind != _kEndOk) {
+      throw SyncError('end', 'رد غير متوقع من الكمبيوتر');
+    }
+    onProgress?.call(1);
+  }
+
+  Future<void> _writeFrame(int kind, List<int> payload) async {
+    final socket = _socket;
+    if (socket == null) throw SyncError('closed', 'مفيش اتصال');
+    final header = Uint8List(5);
+    header[0] = kind;
+    ByteData.view(header.buffer).setUint32(1, payload.length, Endian.big);
+    socket.add(header);
+    if (payload.isNotEmpty) socket.add(payload);
+    await socket.flush();
+  }
+
+  Future<void> _writeJson(int kind, Map<String, dynamic> value) {
+    return _writeFrame(kind, utf8.encode(jsonEncode(value)));
+  }
+
+  Future<(int, List<int>)> _readFrame() async {
+    final head = await _take(5);
+    final kind = head[0];
+    final length = ByteData.view(Uint8List.fromList(head).buffer).getUint32(1, Endian.big);
+    if (length > 8 * 1024 * 1024) {
+      throw SyncError('frame', 'رد أكبر من الحد');
+    }
+    final body = length == 0 ? <int>[] : await _take(length);
+    return (kind, body);
+  }
+
+  Future<List<int>> _take(int count) async {
+    await _fill(count);
+    final out = _buffer.sublist(_position, _position + count);
+    _position += count;
+    return out;
+  }
+
+  Future<void> _fill(int need) async {
+    while (_buffer.length - _position < need) {
+      final iterator = _iterator;
+      if (iterator == null) throw SyncError('closed', 'مفيش اتصال');
+      if (!await iterator.moveNext()) {
+        throw SyncError('closed', 'الاتصال اتقطع');
+      }
+      final rest = _buffer.sublist(_position);
+      _buffer = <int>[...rest, ...iterator.current];
+      _position = 0;
+    }
+  }
+
+  void _throwServer(List<int> body) {
+    try {
+      final map = jsonDecode(utf8.decode(body, allowMalformed: true)) as Map<String, dynamic>;
+      throw SyncError(
+        (map['code'] ?? 'server').toString(),
+        (map['message'] ?? '').toString(),
+      );
+    } on SyncError {
+      rethrow;
+    } catch (_) {
+      throw SyncError('server', 'رفض الكمبيوتر الملف');
+    }
+  }
+
+  BeginResult _parseBegin(List<int> body) {
+    final map = jsonDecode(utf8.decode(body)) as Map<String, dynamic>;
+    return BeginResult(
+      offset: (map['offset'] as num?)?.toInt() ?? 0,
+      alreadyDone: map['already_done'] == true,
+      destination: (map['destination'] ?? '').toString(),
+    );
+  }
+
+  /// نفس الملف لازم يطلع نفس المعرّف في كل محاولة، عشان الاستكمال يشتغل.
+  static Future<String> transferIdFor(File file, int size) async {
+    final stat = await file.stat();
+    final seed = '${file.path}:$size:${stat.modified.millisecondsSinceEpoch}';
+    final digest = sha256.convert(utf8.encode(seed));
+    return digest.toString().substring(0, 16);
+  }
+
+  static Future<String> _sha256OfFile(File file) async {
+    final collector = _DigestCollector();
+    final input = sha256.startChunkedConversion(collector);
+    await for (final chunk in file.openRead()) {
+      input.add(chunk);
+    }
+    input.close();
+    return collector.value.toString();
+  }
+}
+
+/// بيجمع ناتج البصمة من غير ما نحمّل الملف كله في الذاكرة.
+class _DigestCollector implements Sink<Digest> {
+  Digest? value;
+
+  @override
+  void add(Digest data) => value = data;
+
+  @override
+  void close() {}
+}
