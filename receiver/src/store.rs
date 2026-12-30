@@ -128,7 +128,7 @@ impl Store {
         let dir = self.destination_dir(req)?;
         fs::create_dir_all(&dir)?;
 
-        if let Some(existing) = existing_match(&dir, &name, req.size, req.sha256.as_deref()) {
+        if let Some(existing) = existing_match(&dir, &name, req.size, req.sha256.as_deref())? {
             return Ok(BeginOk {
                 offset: req.size,
                 already_done: true,
@@ -183,7 +183,7 @@ impl Store {
 
         let part = self.partial_path(req);
         if !part.exists() {
-            if let Some(existing) = existing_match(&dir, &name, req.size, req.sha256.as_deref()) {
+            if let Some(existing) = existing_match(&dir, &name, req.size, req.sha256.as_deref())? {
                 return Ok(EndOk {
                     path: existing.display().to_string(),
                     size: req.size,
@@ -205,7 +205,7 @@ impl Store {
             }
         }
 
-        if let Some(existing) = existing_match(&dir, &name, req.size, req.sha256.as_deref()) {
+        if let Some(existing) = existing_match(&dir, &name, req.size, req.sha256.as_deref())? {
             let _ = fs::remove_file(&part);
             return Ok(EndOk {
                 path: existing.display().to_string(),
@@ -320,23 +320,46 @@ fn sha256_file(path: &Path) -> Result<String, StoreError> {
     Ok(hex(&hasher.finalize()))
 }
 
-/// A file counts as the same file only when the size matches and, if the phone
-/// sent a fingerprint, the fingerprint matches too. Same name plus same size is
-/// not enough: two different photos can share both, and the phone deletes its
-/// only copy on the strength of this answer.
-fn existing_match(dir: &Path, name: &str, size: u64, sha256: Option<&str>) -> Option<PathBuf> {
-    let p = dir.join(name);
-    let meta = fs::metadata(&p).ok()?;
-    if !meta.is_file() || meta.len() != size {
-        return None;
-    }
-    if let Some(want) = sha256 {
-        match sha256_file(&p) {
-            Ok(have) if have.eq_ignore_ascii_case(want) => {}
-            _ => return None,
+/// The same file means: same name (or one of its "name (n)" copies), same size,
+/// and, when the phone sent a fingerprint, the same content. Name and size alone
+/// are only trusted for a client that sends no sha256.
+fn existing_match(
+    dir: &Path,
+    name: &str,
+    size: u64,
+    sha256: Option<&str>,
+) -> Result<Option<PathBuf>, StoreError> {
+    let path = Path::new(name);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let ext = path.extension().and_then(|e| e.to_str());
+    let prefix = format!("{} (", stem);
+    let suffix = ext.map(|e| format!(").{}", e)).unwrap_or_else(|| ")".to_string());
+
+    let mut candidates = vec![dir.join(name)];
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let file_name = entry.file_name();
+            let number = file_name
+                .to_str()
+                .and_then(|n| n.strip_prefix(prefix.as_str()))
+                .and_then(|n| n.strip_suffix(suffix.as_str()));
+            if number.is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())) {
+                candidates.push(entry.path());
+            }
         }
     }
-    Some(p)
+
+    for p in candidates {
+        match fs::metadata(&p) {
+            Ok(m) if m.is_file() && m.len() == size => {}
+            _ => continue,
+        }
+        match sha256 {
+            Some(want) if !sha256_file(&p)?.eq_ignore_ascii_case(want) => continue,
+            _ => return Ok(Some(p)),
+        }
+    }
+    Ok(None)
 }
 
 /// Never overwrite: a different file with the same name becomes "name (1).jpg".

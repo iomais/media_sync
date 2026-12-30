@@ -66,6 +66,11 @@ class TransferClient {
   /// أقصى وقت نستنى فيه رد من الكمبيوتر على أي رسالة.
   static const Duration replyTimeout = Duration(seconds: 30);
 
+  /// البداية والنهاية الكمبيوتر بيحسب فيهم بصمة الملف، وده بياخد وقت في الفيديو الكبير.
+  static const Duration verifyTimeout = Duration(minutes: 10);
+
+  static Future<String> sha256Of(File file) => _sha256OfFile(file);
+
   /// قطع فوري من غير استنى رد (زرار الإلغاء).
   void abort() {
     try {
@@ -113,6 +118,7 @@ class TransferClient {
     }
 
     final digest = await _sha256OfFile(file);
+    item.sha256 = digest;
     final request = <String, dynamic>{
       'transfer_id': await transferIdFor(file, size),
       'target': mode == SyncMode.dhabaih ? 'dhabaih' : 'abaar',
@@ -127,7 +133,7 @@ class TransferClient {
     }
 
     await _writeJson(_kBegin, request);
-    final (beginKind, beginBody) = await _readFrame();
+    final (beginKind, beginBody) = await _readFrame(verifyTimeout);
     if (beginKind == _kError) _throwServer(beginBody);
     if (beginKind != _kBeginOk) {
       throw SyncError('begin', 'رد غير متوقع من الكمبيوتر');
@@ -168,7 +174,7 @@ class TransferClient {
     }
 
     await _writeFrame(_kEnd, const <int>[]);
-    final (endKind, endBody) = await _readFrame();
+    final (endKind, endBody) = await _readFrame(verifyTimeout);
     if (endKind == _kError) _throwServer(endBody);
     if (endKind != _kEndOk) {
       throw SyncError('end', 'رد غير متوقع من الكمبيوتر');
@@ -191,9 +197,9 @@ class TransferClient {
     return _writeFrame(kind, utf8.encode(jsonEncode(value)));
   }
 
-  Future<(int, List<int>)> _readFrame() async {
+  Future<(int, List<int>)> _readFrame([Duration limit = replyTimeout]) async {
     try {
-      return await _readFrameRaw().timeout(replyTimeout);
+      return await _readFrameRaw().timeout(limit);
     } on TimeoutException {
       throw SyncError('timeout', 'الكمبيوتر مش بيرد');
     }
@@ -235,13 +241,24 @@ class TransferClient {
       final map = jsonDecode(utf8.decode(body, allowMalformed: true)) as Map<String, dynamic>;
       throw SyncError(
         (map['code'] ?? 'server').toString(),
-        (map['message'] ?? '').toString(),
+        _arabic((map['message'] ?? '').toString()),
       );
     } on SyncError {
       rethrow;
     } catch (_) {
       throw SyncError('server', 'رفض الكمبيوتر الملف');
     }
+  }
+
+  static String _arabic(String message) {
+    const known = {
+      'root folder not set': 'مجلد الحفظ مش متحدد على الكمبيوتر',
+      'sha256 mismatch': 'الملف وصل تالف، ابعته تاني',
+      'invalid well': 'رقم البئر غلط',
+      'empty file': 'الملف فارغ',
+      'bad name': 'اسم الملف مش مقبول',
+    };
+    return known[message] ?? 'الكمبيوتر رفض الملف: $message';
   }
 
   BeginResult _parseBegin(List<int> body) {

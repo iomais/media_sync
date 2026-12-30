@@ -266,56 +266,30 @@ fn a_name_with_a_path_cannot_escape_the_root() {
     assert_eq!(path.file_name().unwrap().to_str().unwrap(), "evil.jpg");
 }
 
+/// Same name and size but different content must be copied, not skipped, and
+/// sending either one again must not create a third copy.
 #[test]
-fn same_name_and_size_with_a_different_fingerprint_is_a_different_file() {
-    let root = temp_root("fingerprint");
+fn same_name_and_size_with_different_content_is_kept() {
+    use sha2::{Digest, Sha256};
+    let root = temp_root("collide");
     let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار")));
     let (tx, _rx) = channel();
     let h = server::start(store, tx, 0).unwrap();
 
-    let first = b"aaaa".to_vec();
-    let second = b"bbbb".to_vec(); // same length, different bytes
-
-    let sha_first = {
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        hasher.update(&first);
-        format!("{:x}", hasher.finalize())
-    };
-    let sha_second = {
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        hasher.update(&second);
-        format!("{:x}", hasher.finalize())
-    };
-
-    let mut req = dhabaih_req("IMG_same.jpg", first.len() as u64);
-    req.sha256 = Some(sha_first.clone());
-    {
+    for (round, data) in [b"AAAA", b"BBBB", b"AAAA", b"BBBB"].iter().enumerate() {
         let mut s = connect(h.port);
-        send_begin(&mut s, &req);
-        send_chunk(&mut s, 0, &first);
+        let mut req = dhabaih_req("IMG.jpg", 4);
+        req.transfer_id = format!("tid-{}", round);
+        req.sha256 = Some(Sha256::digest(&data[..]).iter().map(|b| format!("{:02x}", b)).collect());
+        let ok = send_begin(&mut s, &req);
+        assert_eq!(ok.already_done, round >= 2, "round {}", round);
+        if !ok.already_done {
+            send_chunk(&mut s, 0, &data[..]);
+        }
         let end = send_end(&mut s);
-        assert!(!end.already_done);
+        assert_eq!(fs::read(&end.path).unwrap(), data.to_vec());
     }
 
-    // Same name, same size, different bytes: must NOT be treated as the same
-    // file, because the phone deletes its only copy on that answer.
-    let mut req2 = dhabaih_req("IMG_same.jpg", second.len() as u64);
-    req2.sha256 = Some(sha_second);
-    let mut s = connect(h.port);
-    let ok = send_begin(&mut s, &req2);
-    assert!(!ok.already_done, "different bytes must not count as already there");
-    assert_eq!(ok.offset, 0);
-    send_chunk(&mut s, 0, &second);
-    let end = send_end(&mut s);
-    assert_eq!(fs::read(&end.path).unwrap(), second);
-    assert!(end.path.contains("(1)"), "second copy kept apart: {}", end.path);
-
-    // The same bytes again: now it is genuinely already there.
-    let mut req3 = dhabaih_req("IMG_same.jpg", first.len() as u64);
-    req3.sha256 = Some(sha_first);
-    let mut s = connect(h.port);
-    let ok = send_begin(&mut s, &req3);
-    assert!(ok.already_done, "identical bytes are already there");
+    let dir = root.join("ذبائح").join("30-12-2026");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
 }

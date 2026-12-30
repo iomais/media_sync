@@ -4,6 +4,7 @@ import '../core/models.dart';
 import '../core/session.dart';
 import '../core/sync_service.dart';
 import '../theme.dart';
+import '../widgets/file_actions.dart';
 import '../widgets/file_row.dart';
 import 'picker_screen.dart';
 
@@ -45,16 +46,21 @@ class _DhabaihScreenState extends State<DhabaihScreen> {
     widget.session.addAll(picked);
   }
 
-  Future<void> _send() async {
-    await widget.service.send(
-      session: widget.session,
-      mode: SyncMode.dhabaih,
-      doneKey: dhabaihKey(),
-    );
-    final reason = widget.service.lastError;
-    if (reason != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(reason)));
+  Future<void> _removeDone() async {
+    final kept = await widget.session.removeDone();
+    if (mounted && kept > 0) {
+      showNotice(context, '$kept ملفات ما اتمسحتش من التليفون');
     }
+  }
+
+  void _showError() {
+    final error = widget.service.lastError;
+    if (mounted && error != null) showNotice(context, error);
+  }
+
+  Future<void> _send() async {
+    await widget.service.send(session: widget.session, mode: SyncMode.dhabaih);
+    _showError();
   }
 
   /// الأيام اللي هتتعمل، لو الملفات كلها في يوم واحد بنعرضه.
@@ -155,7 +161,12 @@ class _DhabaihScreenState extends State<DhabaihScreen> {
                   ),
                   itemBuilder: (context, index) {
                     final item = widget.session.items[index];
-                    return FileRow(item: item, doneHere: item.isDoneFor(dhabaihKey()));
+                    return InkWell(
+                      onTap: sending
+                          ? null
+                          : () => showFileActions(context, widget.session, item),
+                      child: FileRow(item: item),
+                    );
                   },
                 ),
               ),
@@ -177,7 +188,7 @@ class _DhabaihScreenState extends State<DhabaihScreen> {
                 child: SizedBox(
                   height: 52,
                   child: OutlinedButton(
-                    onPressed: sending ? null : () { widget.session.removeDone(); },
+                    onPressed: sending ? null : _removeDone,
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.danger,
                       side: const BorderSide(color: Color(0xFFEFD2D2), width: 1.5),

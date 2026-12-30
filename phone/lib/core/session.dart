@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import 'models.dart';
+import 'protocol.dart';
 
 /// كل الملفات المختارة في الجلسة، مع حالتها.
 class SyncSession extends ChangeNotifier {
@@ -35,75 +36,75 @@ class SyncSession extends ChangeNotifier {
   /// حذف الملفات اللي اتنقلت من التليفون نفسه، وبعد ما هو يدوس.
   /// الملفات اللي ما اتنقلتش مبتتمسحش أبداً.
   ///
-  /// الملفات اللي جاية من الجاليري بتتمسح بمعرّف الأصل. الملفات اللي جاية من
-  /// المشاركة أصلها في الجاليري، فبندوّر عليه بالاسم ونمسحه هو كمان؛ ولو
-  /// ملقيش الأصل، الملف بيفضل في القائمة ومكتوب جنبه إن أصلـه ما اتمسحش،
-  /// بدل ما نقول إنه اتحذف وهو لسه موجود.
-  Future<void> removeDone() async {
+  /// الملف المشارك نسخة مؤقتة، فبندوّر على أصله في الجاليري بالاسم والبصمة.
+  /// بترجع عدد الملفات اللي أصلها لسه موجود (ما اتلقاش أو الحذف اترفض)،
+  /// ودي بتفضل في القائمة.
+  Future<int> removeDone() async {
     final done = _items.where((i) => i.isDone).toList();
-    final toDelete = <String>[];
-    final kept = <MediaItem>[];
-
+    final originals = <MediaItem, String>{};
     for (final item in done) {
-      final id = item.assetId;
-      if (id != null) {
-        toDelete.add(id);
-        continue;
-      }
-      final found = await _findAssetId(item.name);
-      if (found != null) {
-        toDelete.add(found);
-      } else {
-        kept.add(item);
+      try {
+        final id = item.assetId ?? await _findOriginal(item);
+        if (id != null) originals[item] = id;
+      } catch (_) {
+        // ما قدرناش ندوّر على الأصل، الملف هيفضل.
       }
     }
 
-    if (toDelete.isNotEmpty) {
+    var deleted = <String>{};
+    if (originals.isNotEmpty) {
       try {
-        await PhotoManager.editor.deleteWithIds(toDelete);
+        deleted = (await PhotoManager.editor.deleteWithIds(originals.values.toList())).toSet();
       } catch (_) {
         // ممكن المستخدم يرفض الحذف في نافذة النظام.
       }
     }
 
+    var kept = 0;
     for (final item in done) {
-      if (kept.contains(item)) continue;
-      final file = File(item.path);
-      try {
-        if (await file.exists()) await file.delete();
-      } catch (_) {
-        // الملف المؤقت ممكن يكون اتشال خلاص.
+      if (!deleted.contains(originals[item])) {
+        kept++;
+        continue;
       }
+      if (item.assetId == null) {
+        try {
+          final copy = File(item.path);
+          if (await copy.exists()) await copy.delete();
+        } catch (_) {
+          // النسخة المؤقتة ممكن تكون اتشالت خلاص.
+        }
+      }
+      _items.remove(item);
     }
-
-    for (final item in kept) {
-      item.message = 'الأصل لسه في الجاليري';
-    }
-
-    _items.removeWhere((i) => i.isDone && !kept.contains(i));
     notifyListeners();
+    return kept;
   }
 
-  /// بيدوّر على الأصل في الجاليري بالاسم (للملفات الجاية من المشاركة).
-  Future<String?> _findAssetId(String name) async {
-    try {
-      final paths = await PhotoManager.getAssetPathList(
-        type: RequestType.common,
-        onlyAll: true,
-      );
-      if (paths.isEmpty) return null;
-      final all = paths.first;
-      final total = await all.assetCountAsync;
-      final end = total > 800 ? 800 : total;
-      if (end <= 0) return null;
-      final assets = await all.getAssetListRange(start: 0, end: end);
+  Future<String?> _findOriginal(MediaItem item) async {
+    final want = item.sha256;
+    if (want == null) return null;
+    final permission = await PhotoManager.requestPermissionExtend();
+    if (!permission.hasAccess) return null;
+    final albums = await PhotoManager.getAssetPathList(type: RequestType.common, onlyAll: true);
+    if (albums.isEmpty) return null;
+    for (var page = 0;; page++) {
+      final assets = await albums.first.getAssetListPaged(page: page, size: 200);
+      if (assets.isEmpty) return null;
       for (final asset in assets) {
-        if ((asset.title ?? '') == name) return asset.id;
+        if (await asset.titleAsync != item.name) continue;
+        final file = await asset.originFile;
+        if (file == null || await file.length() != item.size) continue;
+        if (await TransferClient.sha256Of(file) == want) return asset.id;
       }
-    } catch (_) {
-      // مش قادرين نقرأ الجاليري، منمسحش حاجة.
     }
-    return null;
+  }
+
+  /// يرجّع ملف «تم النقل» لقائمة الإرسال (مثلاً اتبعت لبئر غلط).
+  void resend(MediaItem item) {
+    item.state = ItemState.pending;
+    item.progress = 0;
+    item.message = null;
+    notifyListeners();
   }
 
   void touch() => notifyListeners();

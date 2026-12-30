@@ -153,14 +153,6 @@ function render(state) {
   dhab.textContent = state.dhabaih_root || '';
   abaar.textContent = state.abaar_root || '';
 
-  const notice = document.getElementById('notice');
-  if (state.notice) {
-    notice.textContent = state.notice;
-    notice.hidden = false;
-  } else {
-    notice.hidden = true;
-  }
-
   const conn = document.getElementById('conn');
   const connText = document.getElementById('conn-text');
   if (state.connected) {
@@ -170,6 +162,10 @@ function render(state) {
     conn.classList.add('off');
     connText.textContent = 'في انتظار الهاتف';
   }
+
+  const notice = document.getElementById('notice');
+  notice.textContent = state.notice || '';
+  notice.hidden = !state.notice;
 
   const rows = document.getElementById('rows');
   rows.replaceChildren();

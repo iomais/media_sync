@@ -8,11 +8,6 @@ enum SyncMode { dhabaih, abaar }
 /// حالة الملف في القائمة.
 enum ItemState { pending, sending, done, failed }
 
-/// مفتاح الوجهة اللي الملف اتنقل لها.
-String dhabaihKey() => 'dhabaih';
-
-String abaarKey(int well) => 'abaar:$well';
-
 class MediaItem {
   MediaItem({
     required this.path,
@@ -24,7 +19,6 @@ class MediaItem {
     this.state = ItemState.pending,
     this.progress = 0,
     this.message,
-    this.doneKey,
   });
 
   /// مسار الملف اللي بيتبعت. لما الملف مختار من الجاليري، ده الملف الأصلي.
@@ -45,13 +39,10 @@ class MediaItem {
   double progress;
   String? message;
 
-  /// الوجهة اللي الملف اتنقل لها فعلاً (ذبائح، أو بئر معيّن).
-  /// ملف اتنقل لبئر 251 لسه محتاج يتنقل لبئر 312.
-  String? doneKey;
+  /// بصمة المحتوى، بتتحسب وقت الإرسال وبنستخدمها نلاقي أصل الملف المشارك.
+  String? sha256;
 
-  bool get isDone => doneKey != null;
-
-  bool isDoneFor(String key) => doneKey == key;
+  bool get isDone => state == ItemState.done;
 
   String get sizeLabel {
     if (size >= 1024 * 1024) {

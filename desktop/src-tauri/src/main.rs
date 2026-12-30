@@ -35,7 +35,6 @@ struct AppState {
     arrivals: Mutex<Vec<Arrival>>,
     connected: Mutex<bool>,
     port: Mutex<u16>,
-    /// مشكلة لازم تظهر للمستخدم: المنفذ مشغول، أو البحث في الشبكة مش شغال.
     notice: Mutex<Option<String>>,
 }
 
@@ -49,11 +48,11 @@ impl AppState {
         let arrivals = self.arrivals.lock().map(|a| a.clone()).unwrap_or_default();
         let connected = self.connected.lock().map(|c| *c).unwrap_or(false);
         let port = self.port.lock().map(|p| *p).unwrap_or(0);
-        let notice = self.notice.lock().ok().and_then(|n| n.clone());
+        let notice = self.notice.lock().map(|n| n.clone()).unwrap_or_default();
         serde_json::json!({
+            "notice": notice,
             "connected": connected,
             "port": port,
-            "notice": notice,
             "dhabaih_root": settings.dhabaih_root,
             "abaar_root": settings.abaar_root,
             "arrivals": arrivals,
@@ -153,9 +152,8 @@ fn forward(app: &AppHandle, event: Event) {
         }
         Event::DiscoveryFailed { message } => {
             if let Ok(mut n) = state.notice.lock() {
-                *n = Some(format!("البحث في الشبكة مش شغال: {}", message));
+                *n = Some(format!("التليفون مش هيلاقي الكمبيوتر: {}", message));
             }
-            let _ = app.emit("notice", serde_json::json!({ "kind": "discovery", "message": message }));
         }
         Event::PeerConnected { .. } => {
             if let Ok(mut c) = state.connected.lock() {
@@ -246,18 +244,14 @@ fn main() {
                 PathBuf::from(&settings.abaar_root),
             ));
             let (tx, rx) = channel();
-            let started = server::start(Arc::clone(&store), tx, media_receiver::proto::TCP_PORT);
-            let (port, notice) = match started {
-                Ok(handle) => (handle.port, None),
-                Err(e) => (
-                    0,
-                    Some(format!(
-                        "المنفذ {} مشغول: {}",
-                        media_receiver::proto::TCP_PORT,
-                        e
-                    )),
-                ),
-            };
+            let (port, notice) =
+                match server::start(Arc::clone(&store), tx, media_receiver::proto::TCP_PORT) {
+                    Ok(h) => (h.port, None),
+                    Err(e) => (
+                        0,
+                        Some(format!("الاستقبال مش شغال، ممكن البرنامج مفتوح مرتين: {}", e)),
+                    ),
+                };
 
             app.manage(AppState {
                 store,

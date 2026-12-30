@@ -5,6 +5,7 @@ import '../core/models.dart';
 import '../core/session.dart';
 import '../core/sync_service.dart';
 import '../theme.dart';
+import '../widgets/file_actions.dart';
 import '../widgets/file_row.dart';
 import 'picker_screen.dart';
 
@@ -56,6 +57,18 @@ class _AbaarScreenState extends State<AbaarScreen> {
     widget.session.addAll(picked);
   }
 
+  Future<void> _removeDone() async {
+    final kept = await widget.session.removeDone();
+    if (mounted && kept > 0) {
+      showNotice(context, '$kept ملفات ما اتمسحتش من التليفون');
+    }
+  }
+
+  void _showError() {
+    final error = widget.service.lastError;
+    if (mounted && error != null) showNotice(context, error);
+  }
+
   Future<void> _send() async {
     final well = _well;
     if (well == null) return;
@@ -63,12 +76,8 @@ class _AbaarScreenState extends State<AbaarScreen> {
       session: widget.session,
       mode: SyncMode.abaar,
       well: well,
-      doneKey: abaarKey(well),
     );
-    final reason = widget.service.lastError;
-    if (reason != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(reason)));
-    }
+    _showError();
   }
 
   @override
@@ -201,10 +210,11 @@ class _AbaarScreenState extends State<AbaarScreen> {
                   ),
                   itemBuilder: (context, index) {
                     final item = widget.session.items[index];
-                    final key = well == null ? null : abaarKey(well);
-                    return FileRow(
-                      item: item,
-                      doneHere: key != null && item.isDoneFor(key),
+                    return InkWell(
+                      onTap: sending
+                          ? null
+                          : () => showFileActions(context, widget.session, item),
+                      child: FileRow(item: item),
                     );
                   },
                 ),
@@ -227,7 +237,7 @@ class _AbaarScreenState extends State<AbaarScreen> {
                 child: SizedBox(
                   height: 52,
                   child: OutlinedButton(
-                    onPressed: sending ? null : () { widget.session.removeDone(); },
+                    onPressed: sending ? null : _removeDone,
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.danger,
                       side: const BorderSide(color: Color(0xFFEFD2D2), width: 1.5),

@@ -2,20 +2,28 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
-import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'discovery.dart';
 import 'models.dart';
-import 'protocol.dart';
 import 'session.dart';
+import 'protocol.dart';
 
 /// اللي التطبيق بيعمله دلوقتي.
 enum SyncStatus { idle, searching, connected, sending }
 
 /// بيدير العثور على الكمبيوتر وإرسال الملفات واحد ورا التاني.
 class SyncService extends ChangeNotifier {
-  SyncService();
+  SyncService() {
+    _poll = Timer.periodic(const Duration(seconds: 12), (_) => _refreshPc());
+  }
+
+  static const MethodChannel _screen = MethodChannel('media_sender/screen');
+  late final Timer _poll;
+  Future<PcInfo?>? _finding;
+  int _misses = 0;
 
   final PcFinder _finder = PcFinder();
   PcInfo? _pc;
@@ -27,8 +35,6 @@ class SyncService extends ChangeNotifier {
   SyncStatus get status => _status;
   PcInfo? get pc => _pc;
   bool get isConnected => _pc != null;
-
-  /// آخر سبب فشل، بيتعرض للمستخدم.
   String? get lastError => _lastError;
 
   /// بيدوّر على الكمبيوتر ويحاول يفتح اتصال.
@@ -38,11 +44,11 @@ class SyncService extends ChangeNotifier {
     _lastError = null;
     notifyListeners();
 
-    final found = await _finder.find();
+    final found = await _find();
     if (found == null) {
+      _lastError = 'الكمبيوتر مش موجود على الشبكة';
       _pc = null;
       _status = SyncStatus.idle;
-      _lastError = 'الكمبيوتر مش موجود على الشبكة';
       notifyListeners();
       return false;
     }
@@ -52,7 +58,7 @@ class SyncService extends ChangeNotifier {
       await client.connect();
       await client.close();
     } catch (e) {
-      _lastError = e is SyncError ? e.message : e.toString();
+      _lastError = e.toString();
       _pc = null;
       _status = SyncStatus.idle;
       notifyListeners();
@@ -65,19 +71,38 @@ class SyncService extends ChangeNotifier {
     return true;
   }
 
-  /// بيتأكد إن الكمبيوتر لسه موجود، عشان «متصل بالكمبيوتر» ما يفضلش ظاهر
-  /// بعد ما الكمبيوتر يتقفل.
-  Future<void> ping() async {
-    final pc = _pc;
-    if (pc == null || _status == SyncStatus.sending) return;
+  /// بحث واحد بس في نفس الوقت على منفذ الاكتشاف.
+  Future<PcInfo?> _find() =>
+      _finding ??= _finder.find().whenComplete(() => _finding = null);
+
+  /// بيحدّث حالة الاتصال والتطبيق مفتوح، من غير ما يفتح اتصال TCP.
+  Future<void> _refreshPc() async {
+    if (_status == SyncStatus.sending || _status == SyncStatus.searching) return;
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (life != null && life != AppLifecycleState.resumed) return;
+    PcInfo? found;
     try {
-      final probe = TransferClient(host: pc.address, port: pc.port);
-      await probe.connect();
-      await probe.close();
+      found = await _find();
     } catch (_) {
+      return;
+    }
+    if (_status == SyncStatus.sending || _status == SyncStatus.searching) return;
+    if (found != null) {
+      _misses = 0;
+      _pc = found;
+      _status = SyncStatus.connected;
+    } else if (++_misses >= 2) {
       _pc = null;
-      if (_status == SyncStatus.connected) _status = SyncStatus.idle;
-      notifyListeners();
+      _status = SyncStatus.idle;
+    }
+    notifyListeners();
+  }
+
+  Future<void> _keepScreenOn(bool on) async {
+    try {
+      await _screen.invokeMethod<void>('keepOn', on);
+    } catch (_) {
+      // مش متاحة على المنصة دي.
     }
   }
 
@@ -89,7 +114,7 @@ class SyncService extends ChangeNotifier {
   /// بيدوّر على الكمبيوتر من غير ما يغيّر حالة الإرسال.
   Future<PcInfo?> _ensurePc() async {
     if (_pc != null) return _pc;
-    final found = await _finder.find();
+    final found = await _find();
     if (found == null) return null;
     try {
       final probe = TransferClient(host: found.address, port: found.port);
@@ -102,42 +127,36 @@ class SyncService extends ChangeNotifier {
     return _pc;
   }
 
-  /// بيبعت الملفات اللي لسه ما اتنقلتش للوجهة [doneKey]. كل ملف بيتعلّم
-  /// «تم النقل» بعد ما الكمبيوتر يأكّد إن الملف كامل.
+  /// بيبعت الملفات اللي لسه ما اتنقلتش. كل ملف بيتعلّم «تم النقل» بعد
+  /// ما الكمبيوتر يأكّد إن الملف كامل.
   Future<void> send({
     required SyncSession session,
     required SyncMode mode,
-    required String doneKey,
     int? well,
     int attempts = 3,
   }) async {
-    _cancelled = false;
-    _lastError = null;
-    _status = SyncStatus.sending;
-    notifyListeners();
-
-    try {
-      await WakelockPlus.enable();
-    } catch (_) {
-      // مش مشكلة لو الجهاز مش سامح.
-    }
-
-    try {
-      final pc = await _ensurePc();
-      if (pc == null) {
-        _lastError = 'الكمبيوتر مش موجود على الشبكة';
-        for (final item in session.items) {
-          if (item.isDoneFor(doneKey)) continue;
+    if (_pc == null) {
+      final ok = await connect();
+      if (!ok) {
+        // السبب يتكتب تحت كل ملف مستني.
+        for (final item in session.items.where((i) => !i.isDone)) {
           item.state = ItemState.failed;
           item.message = _lastError;
         }
         session.touch();
         return;
       }
+    }
+    _cancelled = false;
+    _status = SyncStatus.sending;
+    _lastError = null;
+    notifyListeners();
+    await _keepScreenOn(true);
 
+    try {
       for (final item in session.items) {
         if (_cancelled) break;
-        if (item.isDoneFor(doneKey)) continue;
+        if (item.state == ItemState.done) continue;
 
         item.state = ItemState.sending;
         item.progress = 0;
@@ -146,13 +165,12 @@ class SyncService extends ChangeNotifier {
 
         var attempt = 0;
         while (attempt < attempts) {
-          if (_cancelled) break;
           attempt++;
           TransferClient? client;
           try {
-            final target = await _ensurePc();
-            if (target == null) throw SyncError('closed', 'الكمبيوتر مش موجود على الشبكة');
-            client = TransferClient(host: target.address, port: target.port);
+            final pc = await _ensurePc();
+            if (pc == null) throw SyncError('closed', 'مفيش اتصال');
+            client = TransferClient(host: pc.address, port: pc.port);
             _client = client;
             await client.connect();
             await client.sendFile(
@@ -164,13 +182,11 @@ class SyncService extends ChangeNotifier {
                 session.touch();
               },
             );
-            item.doneKey = doneKey;
             item.state = ItemState.done;
             item.progress = 1;
             session.touch();
             break;
           } catch (e) {
-            final reason = e is SyncError ? e.message : e.toString();
             if (_cancelled) {
               item.state = ItemState.pending;
               item.progress = 0;
@@ -179,40 +195,56 @@ class SyncService extends ChangeNotifier {
             }
             if (attempt >= attempts) {
               item.state = ItemState.failed;
-              item.message = reason;
-              _lastError = reason;
+              item.message = e is SyncError ? e.message : e.toString();
               session.touch();
             } else {
               await Future<void>.delayed(Duration(milliseconds: 600 * attempt));
+              // لو الشبكة اتغيرت، بندوّر على الكمبيوتر تاني قبل المحاولة الجاية.
               if (attempt == 2) _pc = null;
             }
           } finally {
             _client = null;
-            await client?.close();
+            try {
+              await client?.close();
+            } catch (_) {
+              // الاتصال مقطوع أصلاً.
+            }
           }
         }
       }
     } finally {
-      try {
-        await WakelockPlus.disable();
-      } catch (_) {}
+      // حتى لو حصل عطل مفاجئ: الشاشة ترجع تنام والحالة ما تعلقش.
+      await _keepScreenOn(false);
+      if (!_cancelled && session.items.any((i) => i.state == ItemState.failed)) {
+        _lastError = 'في ملفات ما اتنقلتش، السبب مكتوب تحت كل ملف';
+      }
       _status = _pc == null ? SyncStatus.idle : SyncStatus.connected;
       notifyListeners();
     }
   }
 
-  /// تاريخ الملف من اسمه (IMG_20261230_101500.jpg أو IMG-20261230-WA0001.jpg)
-  /// للملفات اللي جاية من المشاركة، لأن نسختها المؤقتة تاريخها وقت المشاركة.
+  /// تاريخ الملف من اسمه (IMG_20261230_101500.jpg) — للملفات اللي جاية من
+  /// المشاركة، لأن نسختها المؤقتة تاريخها بيبقى وقت المشاركة نفسه.
   static DateTime? dateFromName(String name) {
-    final match =
-        RegExp(r'(20\d{2})(\d{2})(\d{2})(?:[_\- T]?(\d{2})(\d{2})(\d{2}))?').firstMatch(name);
+    // أسماء فيها اليوم: IMG-20261230-WA0001.jpg و Screenshot_20261230.png
+    final wa = RegExp(r'^(?:(?:IMG|VID)-(?=\d{8}-WA\d)|Screenshot[_\- ](?!\d{8}[_\- ]?\d{6}))'
+            r'(20\d{2})-?(\d{2})-?(\d{2})(?!\d)').firstMatch(name);
+    if (wa != null) {
+      final month = int.parse(wa[2]!);
+      final day = int.parse(wa[3]!);
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        return DateTime(int.parse(wa[1]!), month, day);
+      }
+    }
+    final match = RegExp(r'(20\d{2})(\d{2})(\d{2})[_\- ]?(\d{2})(\d{2})(\d{2})')
+        .firstMatch(name);
     if (match == null) return null;
     final year = int.parse(match[1]!);
     final month = int.parse(match[2]!);
     final day = int.parse(match[3]!);
-    final hour = int.tryParse(match[4] ?? '') ?? 0;
-    final minute = int.tryParse(match[5] ?? '') ?? 0;
-    final second = int.tryParse(match[6] ?? '') ?? 0;
+    final hour = int.parse(match[4]!);
+    final minute = int.parse(match[5]!);
+    final second = int.parse(match[6]!);
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
     if (hour > 23 || minute > 59 || second > 59) return null;
     return DateTime(year, month, day, hour, minute, second);
@@ -246,6 +278,7 @@ class SyncService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _poll.cancel();
     _finder.stop();
     super.dispose();
   }
