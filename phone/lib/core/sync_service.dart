@@ -20,6 +20,7 @@ class SyncService extends ChangeNotifier {
   SyncStatus _status = SyncStatus.idle;
   String? _lastError;
   bool _cancelled = false;
+  TransferClient? _client;
 
   SyncStatus get status => _status;
   PcInfo? get pc => _pc;
@@ -28,6 +29,7 @@ class SyncService extends ChangeNotifier {
 
   /// بيدوّر على الكمبيوتر ويحاول يفتح اتصال.
   Future<bool> connect() async {
+    if (_status == SyncStatus.sending) return _pc != null;
     _status = SyncStatus.searching;
     _lastError = null;
     notifyListeners();
@@ -60,6 +62,23 @@ class SyncService extends ChangeNotifier {
 
   void cancel() {
     _cancelled = true;
+    _client?.abort();
+  }
+
+  /// بيدوّر على الكمبيوتر من غير ما يغيّر حالة الإرسال.
+  Future<PcInfo?> _ensurePc() async {
+    if (_pc != null) return _pc;
+    final found = await _finder.find();
+    if (found == null) return null;
+    try {
+      final probe = TransferClient(host: found.address, port: found.port);
+      await probe.connect();
+      await probe.close();
+      _pc = found;
+    } catch (_) {
+      _pc = null;
+    }
+    return _pc;
   }
 
   /// بيبعت الملفات اللي لسه ما اتنقلتش. كل ملف بيتعلّم «تم النقل» بعد
@@ -93,9 +112,10 @@ class SyncService extends ChangeNotifier {
         attempt++;
         TransferClient? client;
         try {
-          final pc = _pc;
+          final pc = await _ensurePc();
           if (pc == null) throw SyncError('closed', 'مفيش اتصال');
           client = TransferClient(host: pc.address, port: pc.port);
+          _client = client;
           await client.connect();
           await client.sendFile(
             item,
@@ -111,6 +131,12 @@ class SyncService extends ChangeNotifier {
           session.touch();
           break;
         } catch (e) {
+          if (_cancelled) {
+            item.state = ItemState.pending;
+            item.progress = 0;
+            session.touch();
+            break;
+          }
           if (attempt >= attempts) {
             item.state = ItemState.failed;
             item.message = e is SyncError ? e.message : e.toString();
@@ -118,9 +144,10 @@ class SyncService extends ChangeNotifier {
           } else {
             await Future<void>.delayed(Duration(milliseconds: 600 * attempt));
             // لو الشبكة اتغيرت، بندوّر على الكمبيوتر تاني قبل المحاولة الجاية.
-            if (attempt == 2) await connect();
+            if (attempt == 2) _pc = null;
           }
         } finally {
+          _client = null;
           await client?.close();
         }
       }

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 
 import 'models.dart';
@@ -29,8 +31,18 @@ class SyncSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// حذف الملفات اللي اتنقلت بس، وبعد ما هو يدوس.
-  void removeDone() {
+  /// حذف الملفات اللي اتنقلت من التليفون نفسه، وبعد ما هو يدوس.
+  /// الملفات اللي ما اتنقلتش مبتتمسحش أبداً.
+  Future<void> removeDone() async {
+    final done = _items.where((i) => i.isDone).toList();
+    for (final item in done) {
+      try {
+        final file = File(item.path);
+        if (await file.exists()) await file.delete();
+      } catch (_) {
+        // الملف ممكن يكون اتشال من الجاليري، مش مشكلة.
+      }
+    }
     _items.removeWhere((i) => i.isDone);
     notifyListeners();
   }

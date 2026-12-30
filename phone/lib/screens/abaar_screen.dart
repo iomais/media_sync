@@ -215,7 +215,7 @@ class _AbaarScreenState extends State<AbaarScreen> {
                 child: SizedBox(
                   height: 52,
                   child: OutlinedButton(
-                    onPressed: sending ? null : widget.session.removeDone,
+                    onPressed: sending ? null : () { widget.session.removeDone(); },
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.danger,
                       side: const BorderSide(color: Color(0xFFEFD2D2), width: 1.5),

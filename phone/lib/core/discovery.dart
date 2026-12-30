@@ -20,9 +20,22 @@ class PcFinder {
   Timer? _timer;
   bool _running = false;
 
-  /// بتبعت سؤال وتستنى الرد. بترجع null لو مفيش كمبيوتر.
+  /// بتستنى إعلان الكمبيوتر وتبعت سؤال في نفس الوقت. بترجع null لو مفيش كمبيوتر.
+  ///
+  /// التليفون هو اللي عامل الهوت سبوت، والبث العام (255.255.255.255) ممكن يطلع
+  /// على شبكة الموبايل بدل الهوت سبوت، فبنسأل كمان على بث كل شبكة التليفون
+  /// شغّالة عليها (x.y.z.255)، وبنسمع إعلان الكمبيوتر على نفس المنفذ.
   Future<PcInfo?> find({Duration timeout = const Duration(seconds: 6)}) async {
-    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    RawDatagramSocket socket;
+    try {
+      socket = await RawDatagramSocket.bind(
+        InternetAddress.anyIPv4,
+        kDiscoveryPort,
+        reuseAddress: true,
+      );
+    } catch (_) {
+      socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    }
     socket.broadcastEnabled = true;
     _socket = socket;
 
@@ -38,16 +51,32 @@ class PcFinder {
     });
 
     final probe = Uint8List.fromList(utf8.encode(kDiscoveryProbe));
-    void ask() {
+    Future<void> ask() async {
+      final targets = <InternetAddress>[InternetAddress('255.255.255.255')];
       try {
-        socket.send(probe, InternetAddress('255.255.255.255'), kDiscoveryPort);
+        final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
+        for (final interface in interfaces) {
+          for (final address in interface.addresses) {
+            if (address.isLoopback) continue;
+            final parts = address.address.split('.');
+            if (parts.length != 4) continue;
+            targets.add(InternetAddress('${parts[0]}.${parts[1]}.${parts[2]}.255'));
+          }
+        }
       } catch (_) {
-        // الشبكة مش متاحة دلوقتي، هنعيد المحاولة.
+        // مفيش شبكات مقروءة، هنبعت للبث العام بس.
+      }
+      for (final target in targets) {
+        try {
+          socket.send(probe, target, kDiscoveryPort);
+        } catch (_) {
+          // الشبكة دي مش متاحة، نجرب اللي بعدها.
+        }
       }
     }
 
-    ask();
-    final timer = Timer.periodic(const Duration(milliseconds: 800), (_) => ask());
+    await ask();
+    final timer = Timer.periodic(const Duration(milliseconds: 900), (_) => ask());
 
     final result = await found.future.timeout(timeout, onTimeout: () => null);
     timer.cancel();

@@ -81,6 +81,9 @@ impl Store {
 
     /// Folder a file lands in, created if missing.
     pub fn destination_dir(&self, req: &Begin) -> Result<PathBuf, StoreError> {
+        if self.root(req.target).as_os_str().is_empty() {
+            return Err(StoreError::Bad("root folder not set".to_string()));
+        }
         match req.target {
             Target::Dhabaih => {
                 let day = req

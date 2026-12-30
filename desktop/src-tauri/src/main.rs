@@ -159,6 +159,13 @@ fn forward(app: &AppHandle, event: Event) {
             if let Ok(mut c) = state.connected.lock() {
                 *c = false;
             }
+            // ملف كان بيتنقل والاتصال اتقطع: مش هيفضل «جارٍ النقل» للأبد.
+            if let Ok(mut list) = state.arrivals.lock() {
+                for a in list.iter_mut().filter(|a| a.state == "run") {
+                    a.state = "fail".to_string();
+                    a.message = Some("انقطع الاتصال".to_string());
+                }
+            }
         }
         Event::Started {
             name,
@@ -208,7 +215,12 @@ fn forward(app: &AppHandle, event: Event) {
         }
         Event::Failed { name, message } => {
             if let Ok(mut list) = state.arrivals.lock() {
-                if let Some(a) = list.iter_mut().find(|a| a.name == name && a.state == "run") {
+                if name.is_empty() {
+                    for a in list.iter_mut().filter(|a| a.state == "run") {
+                        a.state = "fail".to_string();
+                        a.message = Some(message.clone());
+                    }
+                } else if let Some(a) = list.iter_mut().find(|a| a.name == name && a.state == "run") {
                     a.state = "fail".to_string();
                     a.message = Some(message);
                 }

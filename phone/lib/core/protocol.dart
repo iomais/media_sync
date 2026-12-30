@@ -63,6 +63,18 @@ class TransferClient {
   List<int> _buffer = const [];
   int _position = 0;
 
+  /// أقصى وقت نستنى فيه رد من الكمبيوتر على أي رسالة.
+  static const Duration replyTimeout = Duration(seconds: 30);
+
+  /// قطع فوري من غير استنى رد (زرار الإلغاء).
+  void abort() {
+    try {
+      _socket?.destroy();
+    } catch (_) {}
+    _socket = null;
+    _iterator = null;
+  }
+
   Future<void> connect() async {
     final socket = await Socket.connect(host, port, timeout: const Duration(seconds: 8));
     socket.setOption(SocketOption.tcpNoDelay, true);
@@ -180,6 +192,14 @@ class TransferClient {
   }
 
   Future<(int, List<int>)> _readFrame() async {
+    try {
+      return await _readFrameRaw().timeout(replyTimeout);
+    } on TimeoutException {
+      throw SyncError('timeout', 'الكمبيوتر مش بيرد');
+    }
+  }
+
+  Future<(int, List<int>)> _readFrameRaw() async {
     final head = await _take(5);
     final kind = head[0];
     final length = ByteData.view(Uint8List.fromList(head).buffer).getUint32(1, Endian.big);
