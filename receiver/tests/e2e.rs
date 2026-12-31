@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::channel;
 use std::sync::Arc;
 
-use media_receiver::proto::{self, kind, Begin, BeginOk, ChunkOk, EndOk, Hello, Target};
-use media_receiver::{server, Store};
+use media_receiver::proto::{self, kind, Begin, BeginOk, ChunkOk, EndOk, Hello, Queue, QueueItem, Target};
+use media_receiver::{server, Event, Store};
 
 fn temp_root(tag: &str) -> PathBuf {
     let mut p = std::env::temp_dir();
@@ -292,4 +292,53 @@ fn same_name_and_size_with_different_content_is_kept() {
 
     let dir = root.join("ذبائح").join("30-12-2026");
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+}
+
+#[test]
+fn queue_and_batch_end_are_reported() {
+    let root = temp_root("queue");
+    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار")));
+    let (tx, rx) = channel();
+    let h = server::start(store, tx, 0).unwrap();
+
+    let mut s = connect(h.port);
+    let queue = Queue {
+        items: vec![
+            QueueItem {
+                transfer_id: "tid-a".to_string(),
+                name: "IMG_1.jpg".to_string(),
+                size: 5,
+                target: Target::Dhabaih,
+                day: Some("30-12-2026".to_string()),
+                well: None,
+            },
+            QueueItem {
+                transfer_id: "tid-b".to_string(),
+                name: "VID_2.mp4".to_string(),
+                size: 9,
+                target: Target::Abaar,
+                day: None,
+                well: Some(277),
+            },
+        ],
+    };
+    // الرسالتين من غير أي رد: القائمة والدفعة خلصت.
+    proto::write_json(&mut s, kind::QUEUE, &queue).unwrap();
+    proto::write_frame(&mut s, kind::BATCH_END, &[]).unwrap();
+    drop(s);
+
+    let mut queued = None;
+    let mut ended = false;
+    while let Ok(ev) = rx.recv_timeout(std::time::Duration::from_secs(3)) {
+        match ev {
+            Event::Queued { items } => queued = Some(items.len()),
+            Event::BatchEnd => {
+                ended = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(queued, Some(2), "queue was not announced");
+    assert!(ended, "batch end was not reported");
 }

@@ -137,6 +137,67 @@ class SyncService extends ChangeNotifier {
     return _pc;
   }
 
+  /// بيبلّغ الكمبيوتر بقائمة الدفعة. لو الكمبيوتر مش عارف الرسالة دي
+  /// (نسخة قديمة) بنكمّل عادي من غيرها.
+  Future<void> _announceQueue(
+    SyncSession session, {
+    required SyncMode mode,
+    int? well,
+  }) async {
+    final items = <Map<String, dynamic>>[];
+    for (final item in session.items) {
+      if (item.state == ItemState.done) continue;
+      final file = File(item.path);
+      int size;
+      try {
+        size = await file.length();
+      } catch (_) {
+        continue;
+      }
+      items.add(<String, dynamic>{
+        'transfer_id': await TransferClient.transferIdFor(file, size),
+        'name': item.name,
+        'size': size,
+        'target': mode == SyncMode.dhabaih ? 'dhabaih' : 'abaar',
+        'day': mode == SyncMode.dhabaih ? item.dayLabel : null,
+        'well': mode == SyncMode.abaar ? well : null,
+      });
+    }
+    if (items.isEmpty) return;
+    TransferClient? client;
+    try {
+      final pc = await _ensurePc();
+      if (pc == null) return;
+      client = TransferClient(host: pc.address, port: pc.port);
+      await client.connect();
+      await client.sendQueue(items);
+    } catch (_) {
+      // الكمبيوتر مش هيعرف القائمة، والنقل نفسه مش متأثر.
+    } finally {
+      try {
+        await client?.close();
+      } catch (_) {}
+    }
+  }
+
+  /// بيقول للكمبيوتر إن الدفعة خلصت (نجحت أو فشلت) عشان يعرض الملخّص مرة واحدة.
+  Future<void> _announceBatchEnd() async {
+    TransferClient? client;
+    try {
+      final pc = _pc;
+      if (pc == null) return;
+      client = TransferClient(host: pc.address, port: pc.port);
+      await client.connect();
+      await client.sendBatchEnd();
+    } catch (_) {
+      // مش مشكلة: الكمبيوتر عنده مهلة سكات احتياطية.
+    } finally {
+      try {
+        await client?.close();
+      } catch (_) {}
+    }
+  }
+
   /// بيبعت الملفات اللي لسه ما اتنقلتش. كل ملف بيتعلّم «تم النقل» بعد
   /// ما الكمبيوتر يأكّد إن الملف كامل.
   Future<void> send({
@@ -162,6 +223,7 @@ class SyncService extends ChangeNotifier {
     _lastError = null;
     notifyListeners();
     await _keepScreenOn(true);
+    await _announceQueue(session, mode: mode, well: well);
 
     try {
       for (final item in session.items) {
@@ -230,6 +292,8 @@ class SyncService extends ChangeNotifier {
       }
       _status = _pc == null ? SyncStatus.idle : SyncStatus.connected;
       notifyListeners();
+      // بعد ما الحالة تتحدّث: إبلاغ الكمبيوتر إن الدفعة خلصت (مش مستنيينه).
+      unawaited(_announceBatchEnd());
     }
   }
 

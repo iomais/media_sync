@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 
+use media_receiver::proto::{Begin, QueueItem};
 use media_receiver::{server, Event, Store};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -46,6 +47,9 @@ struct AppState {
     /// وجهات الملفات اللي وصلت في الدفعة الحالية، عشان نلخّصها في الآخر.
     batch: Mutex<Vec<String>>,
     batch_gen: Mutex<u64>,
+    /// الدفعة الحالية وصلت بقائمة من التليفون، فآخرها بيتعرف من رسالة
+    /// «خلصت» مش من السكات.
+    queued: Mutex<bool>,
     summary: Mutex<Option<Summary>>,
 }
 
@@ -176,11 +180,27 @@ fn forward(app: &AppHandle, event: Event) {
                 *c = false;
             }
             // ملف كان بيتنقل والاتصال اتقطع: مش هيفضل «جارٍ النقل» للأبد.
+            let mut drained = true;
             if let Ok(mut list) = state.arrivals.lock() {
                 for a in list.iter_mut().filter(|a| a.state == "run") {
                     a.state = "fail".to_string();
                     a.message = Some("انقطع الاتصال".to_string());
                 }
+                // لو الدفعة اتعلنت ومافضلش فيها ملف مستني ولا بيتنقل، يبقى
+                // خلصت (أو التليفون اتقفل قبل ما يقول إنها خلصت).
+                drained = !list.iter().any(|a| a.state == "run" || a.state == "wait");
+            }
+            let queued = state.queued.lock().map(|q| *q).unwrap_or(false);
+            if queued && drained {
+                if let Ok(mut q) = state.queued.lock() {
+                    *q = false;
+                }
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1200));
+                    let st = handle.state::<AppState>();
+                    show_summary(&handle, &st);
+                });
             }
         }
         Event::Started {
@@ -189,19 +209,29 @@ fn forward(app: &AppHandle, event: Event) {
             destination,
         } => {
             if let Ok(mut list) = state.arrivals.lock() {
-                list.insert(
-                    0,
-                    Arrival {
-                        name,
-                        size,
-                        destination,
-                        received: 0,
-                        state: "run".to_string(),
-                        message: None,
-                    },
-                );
-                if list.len() > 300 {
-                    list.truncate(300);
+                // الملف اللي كان «في الانتظار» بيبقى هو نفسه «جارٍ النقل».
+                if let Some(a) = list
+                    .iter_mut()
+                    .find(|a| a.name == name && a.state == "wait")
+                {
+                    a.state = "run".to_string();
+                    a.size = size;
+                    a.destination = destination;
+                } else {
+                    list.insert(
+                        0,
+                        Arrival {
+                            name,
+                            size,
+                            destination,
+                            received: 0,
+                            state: "run".to_string(),
+                            message: None,
+                        },
+                    );
+                    if list.len() > 300 {
+                        list.truncate(300);
+                    }
                 }
             }
         }
@@ -229,31 +259,22 @@ fn forward(app: &AppHandle, event: Event) {
                 if let Ok(mut g) = state.batch_gen.lock() {
                     *g += 1;
                 }
-                let generation = state.batch_gen.lock().map(|g| *g).unwrap_or(0);
-                let handle = app.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(4));
-                    let st = handle.state::<AppState>();
-                    let current = st.batch_gen.lock().map(|g| *g).unwrap_or(0);
-                    if current != generation {
-                        return;
-                    }
-                    let paths = {
-                        let mut b = match st.batch.lock() {
-                            Ok(b) => b,
-                            Err(_) => return,
-                        };
-                        std::mem::take(&mut *b)
-                    };
-                    if paths.is_empty() {
-                        return;
-                    }
-                    let summary = build_summary(&paths);
-                    if let Ok(mut slot) = st.summary.lock() {
-                        *slot = Some(summary);
-                    }
-                    show_summary_window(&handle);
-                });
+                // التليفون الجديد بيقول بنفسه لما الدفعة تخلص، فبنستنى رسالته.
+                // التليفون القديم مايقولهاش، فبنسيب مهلة سكات زي الأول.
+                let queued = state.queued.lock().map(|q| *q).unwrap_or(false);
+                if !queued {
+                    let generation = state.batch_gen.lock().map(|g| *g).unwrap_or(0);
+                    let handle = app.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(4));
+                        let st = handle.state::<AppState>();
+                        let current = st.batch_gen.lock().map(|g| *g).unwrap_or(0);
+                        if current != generation {
+                            return;
+                        }
+                        show_summary(&handle, &st);
+                    });
+                }
             }
             if let Ok(mut list) = state.arrivals.lock() {
                 if let Some(a) = list.iter_mut().find(|a| a.name == name && a.state == "run") {
@@ -263,6 +284,44 @@ fn forward(app: &AppHandle, event: Event) {
                     a.destination = path;
                 }
             }
+        }
+        Event::Queued { items } => {
+            if let Ok(mut q) = state.queued.lock() {
+                *q = true;
+            }
+            if let Ok(mut list) = state.arrivals.lock() {
+                // أي ملفات مستنية من دفعة قديمة تتشال، والقائمة الجديدة تتحط
+                // فوق بترتيب الإرسال: اللي بيتنقل دلوقتي فوق، واللي مستني تحته.
+                list.retain(|a| a.state != "wait");
+                let mut fresh: Vec<Arrival> = items
+                    .iter()
+                    .map(|it| Arrival {
+                        name: it.name.clone(),
+                        size: it.size,
+                        destination: preview_destination(&state.store, it),
+                        received: 0,
+                        state: "wait".to_string(),
+                        message: None,
+                    })
+                    .collect();
+                fresh.append(&mut list);
+                if fresh.len() > 300 {
+                    fresh.truncate(300);
+                }
+                *list = fresh;
+            }
+        }
+        Event::BatchEnd => {
+            if let Ok(mut q) = state.queued.lock() {
+                *q = false;
+            }
+            // مهلة صغيرة عشان آخر ملف يظهر «تم النقل» قبل النافذة.
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                let st = handle.state::<AppState>();
+                show_summary(&handle, &st);
+            });
         }
         Event::Failed { name, message } => {
             if let Ok(mut list) = state.arrivals.lock() {
@@ -279,6 +338,43 @@ fn forward(app: &AppHandle, event: Event) {
         }
     }
     let _ = app.emit("state", state.snapshot());
+}
+
+/// بيعرض ملخّص الدفعة مرة واحدة: اللي بياخد المسارات بيفضّيها، فأي نداء
+/// تاني مالوش حاجة يعرضها.
+fn show_summary(handle: &AppHandle, st: &State<AppState>) {
+    let paths = {
+        let mut b = match st.batch.lock() {
+            Ok(b) => b,
+            Err(_) => return,
+        };
+        std::mem::take(&mut *b)
+    };
+    if paths.is_empty() {
+        return;
+    }
+    let summary = build_summary(&paths);
+    if let Ok(mut slot) = st.summary.lock() {
+        *slot = Some(summary);
+    }
+    show_summary_window(handle);
+}
+
+/// مسار الملف المتوقّع قبل ما يبدأ نقله، عشان يظهر في القائمة من الأول.
+fn preview_destination(store: &Store, item: &QueueItem) -> String {
+    let req = Begin {
+        transfer_id: item.transfer_id.clone(),
+        target: item.target,
+        day: item.day.clone(),
+        well: item.well,
+        name: item.name.clone(),
+        size: item.size,
+        sha256: None,
+    };
+    store
+        .preview_path(&req)
+        .map(|p| p.display().to_string())
+        .unwrap_or_default()
 }
 
 /// ملخّص الدفعة: العدد، واسم المجلد، والمجلد اللي يفتح.
@@ -388,6 +484,7 @@ fn main() {
                 notice: Mutex::new(notice),
                 batch: Mutex::new(Vec::new()),
                 batch_gen: Mutex::new(0),
+                queued: Mutex::new(false),
                 summary: Mutex::new(None),
             });
 
