@@ -43,7 +43,10 @@
 
     <div class="hrow">
       <div class="h">الملفات المستلمة</div>
-      <div class="pill off" id="conn"><span class="dot"></span> <span id="conn-text">في انتظار الهاتف</span></div>
+      <div class="pills">
+        <div class="pill off" id="conn"><span class="dot"></span> <span id="conn-text">غير متصل</span></div>
+        <div class="pill off" id="xfer"><span class="dot"></span> <span id="xfer-text">في انتظار الاستقبال</span></div>
+      </div>
     </div>
 
     <div class="tbl">
@@ -157,10 +160,22 @@ function render(state) {
   const connText = document.getElementById('conn-text');
   if (state.connected) {
     conn.classList.remove('off');
-    connText.textContent = 'متصل بالهاتف';
+    connText.textContent = 'متصل';
   } else {
     conn.classList.add('off');
-    connText.textContent = 'في انتظار الهاتف';
+    connText.textContent = 'غير متصل';
+  }
+
+  // شريحة النقل: «جاري الاستقبال» طول ما فيه ملف بيوصل.
+  const receiving = (state.arrivals || []).some((a) => a.state !== 'ok' && a.state !== 'fail');
+  const xfer = document.getElementById('xfer');
+  const xferText = document.getElementById('xfer-text');
+  if (receiving) {
+    xfer.classList.remove('off');
+    xferText.textContent = 'جاري الاستقبال';
+  } else {
+    xfer.classList.add('off');
+    xferText.textContent = 'في انتظار الاستقبال';
   }
 
   const notice = document.getElementById('notice');
