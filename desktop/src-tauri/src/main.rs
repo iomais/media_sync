@@ -157,6 +157,18 @@ fn set_root(
     Ok(snapshot)
 }
 
+/// زرار «فتح» في كارت المجلد: بيفتح مجلد النهاردة، ولو مش موجود بيفتح الجذر.
+#[tauri::command]
+fn open_folder(state: State<AppState>, kind: String) {
+    let target = match kind.as_str() {
+        "abaar" => media_receiver::proto::Target::Abaar,
+        "adahi" => media_receiver::proto::Target::Adahi,
+        _ => media_receiver::proto::Target::Dhabaih,
+    };
+    let path = state.store.open_target(target);
+    reveal(path.display().to_string());
+}
+
 #[tauri::command]
 fn reveal(path: String) {
     #[cfg(windows)]
@@ -345,6 +357,18 @@ fn forward(app: &AppHandle, event: Event) {
             if let Ok(mut q) = state.queued.lock() {
                 *q = true;
             }
+            // المساحة: الدفعة كلها معروفة دلوقتي، فبنحذر قبل ما النقل يموت في النص.
+            if let Some(first) = items.first() {
+                let needed: u64 = items.iter().map(|i| i.size).sum();
+                let root = state.store.root_of(first.target);
+                if let Some(free) = media_receiver::store::free_space(&root) {
+                    if let Some(warning) = media_receiver::store::space_warning(needed, free) {
+                        if let Ok(mut notice) = state.notice.lock() {
+                            *notice = Some(warning);
+                        }
+                    }
+                }
+            }
             if let Ok(mut list) = state.arrivals.lock() {
                 // أي ملفات مستنية من دفعة قديمة تتشال، والقائمة الجديدة تتحط
                 // فوق بترتيب الإرسال: اللي بيتنقل دلوقتي فوق، واللي مستني تحته.
@@ -390,6 +414,16 @@ fn forward(app: &AppHandle, event: Event) {
         Event::BatchEnd => {
             if let Ok(mut q) = state.queued.lock() {
                 *q = false;
+            }
+            // تحذير المساحة بيخص الدفعة اللي خلصت.
+            if let Ok(mut notice) = state.notice.lock() {
+                if notice
+                    .as_deref()
+                    .map(|n| n.starts_with("المساحة على الكمبيوتر"))
+                    .unwrap_or(false)
+                {
+                    *notice = None;
+                }
             }
             // الدفعة خلصت (أو اتلغت): مفيش حاجة تفضل «في الانتظار».
             fail_waiting(&state);
@@ -593,6 +627,7 @@ fn main() {
             set_root,
             reveal,
             get_summary,
+            open_folder,
             open_summary_folder,
             close_summary,
         ])

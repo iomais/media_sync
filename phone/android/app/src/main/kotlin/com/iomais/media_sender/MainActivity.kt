@@ -19,6 +19,9 @@ class MainActivity : FlutterActivity() {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
                     result.success(null)
+                } else if (call.method == "storageDir") {
+                    // مكان حفظ قوائم الإرسال، عشان ترجع لو التطبيق اتقفل.
+                    result.success(filesDir.absolutePath)
                 } else if (call.method == "chime") {
                     playChime()
                     result.success(null)

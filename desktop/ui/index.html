@@ -30,6 +30,7 @@
           <div class="lab">مجلد الذبائح</div>
           <div class="p" id="dhab-path"></div>
         </div>
+        <div class="open" data-kind="dhabaih">فتح</div>
         <div class="chg" data-kind="dhabaih">تغيير</div>
       </div>
       <div class="fcard">
@@ -37,6 +38,7 @@
           <div class="lab">مجلد الآبار</div>
           <div class="p" id="abaar-path"></div>
         </div>
+        <div class="open" data-kind="abaar">فتح</div>
         <div class="chg" data-kind="abaar">تغيير</div>
       </div>
       <div class="fcard">
@@ -44,6 +46,7 @@
           <div class="lab">مجلد الأضاحي</div>
           <div class="p" id="adahi-path"></div>
         </div>
+        <div class="open" data-kind="adahi">فتح</div>
         <div class="chg" data-kind="adahi">تغيير</div>
       </div>
     </div>
@@ -226,6 +229,10 @@ async function refresh() {
     console.error(e);
   }
 }
+
+document.querySelectorAll('.open').forEach((btn) => {
+  btn.addEventListener('click', () => invoke('open_folder', { kind: btn.dataset.kind }));
+});
 
 document.querySelectorAll('.chg').forEach((btn) => {
   btn.addEventListener('click', async () => {

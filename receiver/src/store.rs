@@ -141,6 +141,38 @@ impl Store {
         }
     }
 
+    /// الجذر اللي بيتبني عليه كل حاجة للوجهة دي.
+    pub fn root_of(&self, target: Target) -> PathBuf {
+        self.root(target)
+    }
+
+    /// المجلد اللي زرار «فتح» بيفتحه: مجلد النهاردة لو موجود، وإلا الجذر.
+    pub fn open_target(&self, target: Target) -> PathBuf {
+        let root = self.root(target);
+        match target {
+            Target::Abaar => {
+                let media = if last_component_is(&root, "Media") {
+                    root.clone()
+                } else {
+                    root.join("Media")
+                };
+                if media.is_dir() {
+                    media
+                } else {
+                    root
+                }
+            }
+            _ => {
+                let day = root.join(today_label());
+                if day.is_dir() {
+                    day
+                } else {
+                    root
+                }
+            }
+        }
+    }
+
     /// المسار المتوقّع لملف قبل ما يبدأ نقله — للعرض في القائمة من الأول.
     pub fn preview_path(&self, req: &Begin) -> Option<PathBuf> {
         self.destination_dir(req).ok().map(|dir| dir.join(&req.name))
@@ -265,6 +297,74 @@ impl Store {
 }
 
 /// `DD-MM-YYYY`, exactly. The phone sends the day of the file, not of the send.
+/// المساحة الفاضية على القرص اللي فيه المسار ده (ويندوز).
+#[cfg(windows)]
+pub fn free_space(path: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDiskFreeSpaceExW(
+            directory: *const u16,
+            free_for_caller: *mut u64,
+            total: *mut u64,
+            total_free: *mut u64,
+        ) -> i32;
+    }
+
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    wide.push(0);
+    let mut free_for_caller = 0u64;
+    let mut total = 0u64;
+    let mut total_free = 0u64;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free_for_caller,
+            &mut total,
+            &mut total_free,
+        )
+    };
+    if ok == 0 {
+        None
+    } else {
+        Some(free_for_caller)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn free_space(_path: &Path) -> Option<u64> {
+    None
+}
+
+/// مساحة أمان بنسيبها فاضية على القرص.
+const SPACE_MARGIN: u64 = 200 * 1024 * 1024;
+
+/// تحذير المساحة: `None` يعني المساحة كفاية.
+pub fn space_warning(needed: u64, free: u64) -> Option<String> {
+    if free > needed + SPACE_MARGIN {
+        return None;
+    }
+    Some(format!(
+        "المساحة على الكمبيوتر قربت تخلص: الدفعة محتاجة {} والمساحة الفاضية {}. افرّغ مساحة قبل ما تنقل.",
+        human_size(needed),
+        human_size(free)
+    ))
+}
+
+fn human_size(bytes: u64) -> String {
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    let value = bytes as f64;
+    if value >= GB {
+        format!("{:.1} GB", value / GB)
+    } else if value >= MB {
+        format!("{:.0} MB", value / MB)
+    } else {
+        format!("{} KB", bytes / 1024)
+    }
+}
+
 /// تاريخ النهاردة على الكمبيوتر بصيغة DD-MM-YYYY.
 pub fn today_label() -> String {
     Local::now().format("%d-%m-%Y").to_string()
@@ -486,6 +586,43 @@ mod tests {
             .destination_dir(&begin(Target::Abaar, None, Some(3)))
             .unwrap();
         assert_eq!(dir, Path::new("/a/آبار/media").join("Well No.3"));
+    }
+
+    #[test]
+    fn open_target_uses_today_then_the_root() {
+        let dir = std::env::temp_dir().join(format!("open-target-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dhab = dir.join("ذبائح");
+        fs::create_dir_all(&dhab).unwrap();
+        let store = Store::new(dhab.clone(), dir.join("آبار"), dir.join("أضاحي"));
+
+        // مفيش مجلد النهاردة: بيفتح الجذر.
+        assert_eq!(store.open_target(Target::Dhabaih), dhab);
+        // أول ما مجلد النهاردة يتعمل، بيفتحه.
+        let day = dhab.join(today_label());
+        fs::create_dir_all(&day).unwrap();
+        assert_eq!(store.open_target(Target::Dhabaih), day);
+
+        // آبار: مجلد Media لو موجود، وإلا الجذر.
+        let abaar = dir.join("آبار");
+        fs::create_dir_all(&abaar).unwrap();
+        assert_eq!(store.open_target(Target::Abaar), abaar);
+        let media = abaar.join("Media");
+        fs::create_dir_all(&media).unwrap();
+        assert_eq!(store.open_target(Target::Abaar), media);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn space_warning_only_when_space_is_tight() {
+        const GB: u64 = 1024 * 1024 * 1024;
+        assert!(space_warning(GB, 10 * GB).is_none());
+        let warning = space_warning(3 * GB, 1 * GB).expect("لازم يحذر");
+        assert!(warning.contains("3.0 GB"), "{warning}");
+        assert!(warning.contains("1.0 GB"), "{warning}");
+        // المساحة مساوية للمطلوب بالظبط: تحذير (مفيش هامش).
+        assert!(space_warning(GB, GB).is_some());
     }
 
     #[test]

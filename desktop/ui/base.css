@@ -26,6 +26,9 @@ body{font-family:'Cairo','Segoe UI',sans-serif;color:var(--ink);background:var(-
 .fcard .chg{flex:none;height:36px;padding:0 16px;border:1px solid var(--line2);border-radius:9px;background:#fff;
  font-family:inherit;font-size:13px;font-weight:700;color:var(--green);display:flex;align-items:center;cursor:default}
 .fcard .chg:hover{background:var(--mintbg)}
+.fcard .open{flex:none;height:36px;padding:0 13px;border:1px solid var(--line2);border-radius:9px;background:#fff;
+ font-family:inherit;font-size:13px;font-weight:700;color:var(--muted);display:flex;align-items:center;cursor:default}
+.fcard .open:hover{background:var(--mintbg);color:var(--green)}
 .hrow{display:flex;align-items:center;justify-content:space-between}
 .hrow .h{font-size:16px;font-weight:700}
 .pills{display:flex;align-items:center;gap:8px}

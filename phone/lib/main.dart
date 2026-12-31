@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/session.dart';
+import 'core/session_store.dart';
 import 'core/share_intake.dart';
 import 'core/sync_service.dart';
 import 'screens/home_screen.dart';
@@ -32,6 +35,8 @@ class _MediaSenderAppState extends State<MediaSenderApp> with WidgetsBindingObse
   final ValueNotifier<int> _sharedCount = ValueNotifier<int>(0);
 
   final SyncService _service = SyncService();
+  final SessionStore _store = SessionStore();
+  Timer? _saveTimer;
   final ShareIntake _shareIntake = ShareIntake();
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
 
@@ -39,9 +44,44 @@ class _MediaSenderAppState extends State<MediaSenderApp> with WidgetsBindingObse
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _dhabaih.addListener(_scheduleSave);
+    _abaar.addListener(_scheduleSave);
+    _adahi.addListener(_scheduleSave);
     _startShareIntake();
+    _restoreSessions();
     // التطبيق مفتوح: الكمبيوتر يشوفه «متصل».
     _service.startPresence();
+  }
+
+  /// قوائم الإرسال بتتحفظ على التليفون، فلو التطبيق اتقفل في نص الدفعة ترجع
+  /// زي ما هي لما يتفتح تاني.
+  Future<void> _restoreSessions() async {
+    for (final name in SessionStore.sessionNames) {
+      final session = _sessionByName(name);
+      if (session == null) continue;
+      final items = await _store.load(name);
+      if (items.isEmpty) continue;
+      session.addAll(items);
+    }
+  }
+
+  SyncSession? _sessionByName(String name) => switch (name) {
+        'dhabaih' => _dhabaih,
+        'abaar' => _abaar,
+        'adahi' => _adahi,
+        _ => null,
+      };
+
+  void _scheduleSave() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(seconds: 1), _saveSessions);
+  }
+
+  Future<void> _saveSessions() async {
+    for (final name in SessionStore.sessionNames) {
+      final session = _sessionByName(name);
+      if (session != null) await _store.save(name, session);
+    }
   }
 
   @override
@@ -51,6 +91,8 @@ class _MediaSenderAppState extends State<MediaSenderApp> with WidgetsBindingObse
       _service.startPresence();
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
       _service.stopPresence();
+      // آخر حفظ قبل ما التطبيق يروح للخلفية.
+      _saveSessions();
     }
   }
 
@@ -73,6 +115,11 @@ class _MediaSenderAppState extends State<MediaSenderApp> with WidgetsBindingObse
 
   @override
   void dispose() {
+    _saveTimer?.cancel();
+    _saveSessions();
+    _dhabaih.removeListener(_scheduleSave);
+    _abaar.removeListener(_scheduleSave);
+    _adahi.removeListener(_scheduleSave);
     WidgetsBinding.instance.removeObserver(this);
     _service.stopPresence();
     _shareIntake.dispose();
