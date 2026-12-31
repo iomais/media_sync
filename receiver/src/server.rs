@@ -83,13 +83,21 @@ pub fn start(store: Arc<Store>, events: Sender<Event>, port: u16) -> io::Result<
                             .peer_addr()
                             .map(|a| a.ip().to_string())
                             .unwrap_or_else(|_| "?".to_string());
-                        if let Err(e) = handle_conn(stream, store, events.clone(), peer.clone()) {
+                        // حالة الاتصال ده لوحده: الملف المفتوح عليه، وهل سلّم.
+                        let mut current: Option<Begin> = None;
+                        let mut greeted = false;
+                        let mut complete = false;
+                        let _ = handle_conn(stream, store, events.clone(), peer.clone(), &mut current, &mut greeted, &mut complete);
+                        // الاتصال قفل وملفه لسه ما خلصش: هو بس اللي يفشل.
+                        if let Some(req) = current.filter(|_| !complete) {
                             let _ = events.send(Event::Failed {
-                                name: String::new(),
-                                message: e.to_string(),
+                                name: req.name,
+                                message: "انقطع الاتصال".to_string(),
                             });
                         }
-                        let _ = events.send(Event::PeerDisconnected { peer });
+                        if greeted {
+                            let _ = events.send(Event::PeerDisconnected { peer });
+                        }
                     });
             }
         })?;
@@ -107,10 +115,12 @@ fn handle_conn(
     store: Arc<Store>,
     events: Sender<Event>,
     peer: String,
+    current: &mut Option<Begin>,
+    greeted: &mut bool,
+    complete: &mut bool,
 ) -> io::Result<()> {
     stream.set_nodelay(true)?;
-    // لو الشبكة قطعت فجأة، الخيط مايفضلش مستني للأبد. التليفون بيقفل الاتصال
-    // لوحده بين الملفات، والمهلة طويلة عشان بصمة الفيديو الكبير.
+    // مهلة طويلة: التليفون ممكن يحسب بصمة فيديو كبير والاتصال مفتوح.
     stream.set_read_timeout(Some(Duration::from_secs(600)))?;
 
     let (k, body) = proto::read_frame(&mut stream)?;
@@ -138,27 +148,13 @@ fn handle_conn(
             day: crate::store::today_label(),
         },
     )?;
-    let _ = events.send(Event::PeerConnected { peer: peer.clone() });
-
-    let mut current: Option<Begin> = None;
+    *greeted = true;
+    let _ = events.send(Event::PeerConnected { peer });
     loop {
         let (k, body) = match proto::read_frame(&mut stream) {
             Ok(v) => v,
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(e) if e.kind() == io::ErrorKind::ConnectionReset => return Ok(()),
-            Err(e)
-                if e.kind() == io::ErrorKind::WouldBlock
-                    || e.kind() == io::ErrorKind::TimedOut =>
-            {
-                // الشبكة سكتت: الملف اللي كان بيتنقل مايفضلش «جارٍ النقل» للأبد.
-                if let Some(req) = current.take() {
-                    let _ = events.send(Event::Failed {
-                        name: req.name,
-                        message: "انقطع الاتصال".to_string(),
-                    });
-                }
-                return Ok(());
-            }
             Err(e) => return Err(e),
         };
 
@@ -189,7 +185,8 @@ fn handle_conn(
                             });
                         }
                         proto::write_json(&mut stream, kind::BEGIN_OK, &ok)?;
-                        current = Some(req);
+                        *complete = ok.already_done;
+                        *current = Some(req);
                     }
                     Err(e) => {
                         let _ = events.send(Event::Failed {

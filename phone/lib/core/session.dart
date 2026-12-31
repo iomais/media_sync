@@ -76,10 +76,23 @@ class SyncSession extends ChangeNotifier {
       if (id != null && !deleted.contains(id)) kept++;
     }
 
-    // النسخ المؤقتة بتاعة المشاركة: بنمسح نسختها، وبعد ما نافذة النظام تخلص
-    // بندوّر على أصلها في الجاليري ونمسحه هو كمان.
-    final sharedOriginals = <MediaItem, String>{};
+    // الملفات الجاية من المشاركة: بندوّر على أصلها في الجاليري، وبنمسح النسخة
+    // المؤقتة بس لما الأصل نفسه يتمسح.
+    final sharedOriginals = await _originalsFor(shared);
+    var deletedShared = <String>{};
+    if (sharedOriginals.isNotEmpty) {
+      try {
+        deletedShared = (await PhotoManager.editor.deleteWithIds(sharedOriginals.values.toList())).toSet();
+      } catch (e) {
+        refusal ??= e.toString();
+      }
+    }
     for (final item in shared) {
+      final original = sharedOriginals[item];
+      if (original == null || !deletedShared.contains(original)) {
+        kept++;
+        continue;
+      }
       try {
         final copy = File(item.path);
         if (await copy.exists()) await copy.delete();
@@ -87,43 +100,23 @@ class SyncSession extends ChangeNotifier {
         // النسخة المؤقتة ممكن تكون اتشالت خلاص.
       }
     }
-    final found = await _originalsFor(shared);
-    sharedOriginals.addAll(found);
-    var deletedShared = <String>{};
-    if (found.isNotEmpty) {
-      try {
-        deletedShared = (await PhotoManager.editor.deleteWithIds(found.values.toList())).toSet();
-      } catch (e) {
-        refusal ??= e.toString();
-      }
-      kept += found.values.where((id) => !deletedShared.contains(id)).length;
+
+    if (refusal != null) {
+      lastDeleteError = 'النظام رفض الحذف';
+    } else if (kept > 0) {
+      lastDeleteError = '$kept ملف لسه على التليفون، امسحه من الجاليري';
     }
 
     final gone = <MediaItem>[];
-    var missing = 0;
     for (final item in done) {
       final id = item.assetId;
       if (id != null) {
         if (deleted.contains(id)) gone.add(item);
       } else {
         final original = sharedOriginals[item];
-        if (original == null) {
-          // مش لاقي أصل الملف المشارك في الجاليري: بيفضل في القائمة ومابنقولش
-          // إنه اتحذف وهو لسه على التليفون.
-          missing++;
-          continue;
-        }
-        if (deletedShared.contains(original)) gone.add(item);
+        if (original != null && deletedShared.contains(original)) gone.add(item);
       }
     }
-    if (refusal != null) {
-      lastDeleteError = 'النظام رفض الحذف';
-    } else if (kept > 0) {
-      lastDeleteError = 'النظام ما حذفش $kept ملف';
-    } else if (missing > 0) {
-      lastDeleteError = 'في $missing ملف لسه على التليفون: مش لاقي أصلهم في الجاليري';
-    }
-
     _items.removeWhere(gone.contains);
     notifyListeners();
     return kept;
@@ -138,16 +131,19 @@ class SyncSession extends ChangeNotifier {
       if (albums.isEmpty) return out;
       final all = albums.first;
       final total = await all.assetCountAsync;
-      final end = total > 2000 ? 2000 : total;
-      if (end <= 0) return out;
-      final assets = await all.getAssetListRange(start: 0, end: end);
-      for (final item in shared) {
-        for (final asset in assets) {
-          if ((asset.title ?? '') != item.name) continue;
-          final file = await asset.originFile;
-          if (file == null || await file.length() != item.size) continue;
-          out[item] = asset.id;
-          break;
+      // كل الجاليري على دفعات، ونقف أول ما نلاقي كل الأصول.
+      for (var start = 0; start < total && out.length < shared.length; start += 500) {
+        final end = start + 500 < total ? start + 500 : total;
+        final assets = await all.getAssetListRange(start: start, end: end);
+        for (final item in shared) {
+          if (out.containsKey(item)) continue;
+          for (final asset in assets) {
+            if ((asset.title ?? '') != item.name) continue;
+            final file = await asset.originFile;
+            if (file == null || await file.length() != item.size) continue;
+            out[item] = asset.id;
+            break;
+          }
         }
       }
     } catch (_) {
@@ -161,6 +157,7 @@ class SyncSession extends ChangeNotifier {
     item.state = ItemState.pending;
     item.progress = 0;
     item.message = null;
+    item.batchDay = null;
     notifyListeners();
   }
 

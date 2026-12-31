@@ -44,10 +44,12 @@ struct AppState {
     store: Arc<Store>,
     settings: Mutex<Settings>,
     arrivals: Mutex<Vec<Arrival>>,
+    /// مؤشر «متصل»: بيطفي بعد مهلة، عشان ما يرمشش بين الملفات.
     connected: Mutex<bool>,
-    /// عدد الاتصالات المفتوحة دلوقتي. التليفون بيفتح اتصال لكل ملف واتصال
-    /// للقائمة واتصال للنهاية، فقفل واحد مش معناه إن التليفون راح.
-    peers: Mutex<usize>,
+    /// عدد الاتصالات المفتوحة دلوقتي.
+    connections: Mutex<usize>,
+    /// بيزيد مع كل اتصال جديد، عشان نعرف إن التليفون لسه موجود.
+    conn_gen: Mutex<u64>,
     port: Mutex<u16>,
     notice: Mutex<Option<String>>,
     /// وجهات الملفات اللي وصلت في الدفعة الحالية، عشان نلخّصها في الآخر.
@@ -181,66 +183,71 @@ fn forward(app: &AppHandle, event: Event) {
             }
         }
         Event::PeerConnected { .. } => {
-            let open = {
-                let mut peers = state.peers.lock().unwrap_or_else(|e| e.into_inner());
-                *peers += 1;
-                *peers
-            };
+            if let Ok(mut c) = state.connections.lock() {
+                *c += 1;
+            }
+            if let Ok(mut g) = state.conn_gen.lock() {
+                *g += 1;
+            }
             if let Ok(mut c) = state.connected.lock() {
-                *c = open > 0;
+                *c = true;
             }
         }
         Event::PeerDisconnected { .. } => {
-            // الاتصال ده قفل، بس ممكن يكون فيه اتصالات تانية مفتوحة.
-            let open = {
-                let mut peers = state.peers.lock().unwrap_or_else(|e| e.into_inner());
-                *peers = peers.saturating_sub(1);
-                *peers
-            };
-            if open > 0 {
-                if let Ok(mut c) = state.connected.lock() {
-                    *c = true;
+            let open = match state.connections.lock() {
+                Ok(mut c) => {
+                    *c = c.saturating_sub(1);
+                    *c
                 }
-            } else {
-                // التليفون بيقفل الاتصال بين كل ملف واللي بعده، فبنستنى شوية
-                // قبل ما نقول «غير متصل» عشان الشريحة ماترمش.
-                let handle = app.clone();
+                Err(_) => 0,
+            };
+            // التليفون اختفى (اتقفل أو الشبكة فصلت): بعد دقيقة من غير أي
+            // اتصال جديد، اللي لسه منتظر يتقفل.
+            if open == 0 {
+                let indicator = app.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(3));
-                    let st = handle.state::<AppState>();
-                    let still = st.peers.lock().map(|p| *p).unwrap_or(0);
-                    if still == 0 {
+                    let st = indicator.state::<AppState>();
+                    if st.connections.lock().map(|c| *c).unwrap_or(0) == 0 {
                         if let Ok(mut c) = st.connected.lock() {
                             *c = false;
                         }
-                        let _ = handle.emit("state", st.snapshot());
+                        let _ = indicator.emit("state", st.snapshot());
                     }
                 });
-            }
-            if open == 0 {
-                // مفيش أي اتصال مفتوح: الملف اللي كان بيتنقل اتقطع فعلاً.
-                let mut drained = true;
-                if let Ok(mut list) = state.arrivals.lock() {
-                    for a in list.iter_mut().filter(|a| a.state == "run") {
-                        a.state = "fail".to_string();
-                        a.message = Some("انقطع الاتصال".to_string());
+                let generation = state.conn_gen.lock().map(|g| *g).unwrap_or(0);
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(60));
+                    let st = handle.state::<AppState>();
+                    if st.conn_gen.lock().map(|g| *g).unwrap_or(0) != generation {
+                        return;
                     }
-                    // لو الدفعة اتعلنت ومافضلش فيها ملف مستني ولا بيتنقل، يبقى
-                    // خلصت (أو التليفون اتقفل قبل ما يقول إنها خلصت).
-                    drained = !list.iter().any(|a| a.state == "run" || a.state == "wait");
-                }
-                let queued = state.queued.lock().map(|q| *q).unwrap_or(false);
-                if queued && drained {
-                    if let Ok(mut q) = state.queued.lock() {
+                    fail_waiting(&st);
+                    if let Ok(mut q) = st.queued.lock() {
                         *q = false;
                     }
-                    let handle = app.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(1200));
-                        let st = handle.state::<AppState>();
-                        show_summary(&handle, &st);
-                    });
+                    let _ = handle.emit("state", st.snapshot());
+                    show_summary(&handle, &st);
+                });
+            }
+            let drained = open == 0
+                && state
+                    .arrivals
+                    .lock()
+                    .map(|l| !l.iter().any(|a| a.state == "run" || a.state == "wait"))
+                    .unwrap_or(false);
+            let queued = state.queued.lock().map(|q| *q).unwrap_or(false);
+            if queued && drained {
+                if let Ok(mut q) = state.queued.lock() {
+                    *q = false;
                 }
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1200));
+                    let st = handle.state::<AppState>();
+                    show_summary(&handle, &st);
+                });
             }
         }
         Event::Started {
@@ -249,16 +256,23 @@ fn forward(app: &AppHandle, event: Event) {
             destination,
         } => {
             if let Ok(mut list) = state.arrivals.lock() {
-                // نفس الملف بيكمّل في سطره: «في الانتظار» بيبقى «جارٍ النقل»،
-                // والمحاولة اللي فشلت قبل كده بترجع لنفس السطر بدل سطر جديد.
-                if let Some(a) = list.iter_mut().find(|a| {
-                    a.name == name && (a.state == "wait" || a.state == "fail")
-                }) {
+                // الملف اللي كان «في الانتظار» بيبقى هو نفسه «جارٍ النقل».
+                // المنتظر أولاً، وبعده صف نفس الملف اللي فشل، أو لسه «جارٍ النقل» على
+                // اتصال قديم مقطوع: من غير تكرار.
+                let found = list
+                    .iter()
+                    .position(|a| a.name == name && a.state == "wait")
+                    .or_else(|| {
+                        list.iter().position(|a| {
+                            a.name == name && a.state != "ok" && a.destination == destination
+                        })
+                    });
+                if let Some(a) = found.map(|i| &mut list[i]) {
                     a.state = "run".to_string();
-                    a.size = size;
-                    a.destination = destination;
                     a.received = 0;
                     a.message = None;
+                    a.size = size;
+                    a.destination = destination;
                 } else {
                     list.insert(
                         0,
@@ -334,7 +348,14 @@ fn forward(app: &AppHandle, event: Event) {
             if let Ok(mut list) = state.arrivals.lock() {
                 // أي ملفات مستنية من دفعة قديمة تتشال، والقائمة الجديدة تتحط
                 // فوق بترتيب الإرسال: اللي بيتنقل دلوقتي فوق، واللي مستني تحته.
-                list.retain(|a| a.state != "wait");
+                list.retain(|a| {
+                    a.state != "wait"
+                        && !(a.state == "fail"
+                            && items.iter().any(|it| {
+                                it.name == a.name
+                                    && preview_destination(&state.store, it) == a.destination
+                            }))
+                });
                 let mut fresh: Vec<Arrival> = items
                     .iter()
                     .map(|it| Arrival {
@@ -357,13 +378,8 @@ fn forward(app: &AppHandle, event: Event) {
             if let Ok(mut q) = state.queued.lock() {
                 *q = false;
             }
-            // الدفعة خلصت: أي ملف فضل «في الانتظار» مااتنقلش (اتلغى أو اتخطى).
-            if let Ok(mut list) = state.arrivals.lock() {
-                for a in list.iter_mut().filter(|a| a.state == "wait") {
-                    a.state = "fail".to_string();
-                    a.message = Some("اتلغى الإرسال".to_string());
-                }
-            }
+            // الدفعة خلصت (أو اتلغت): مفيش حاجة تفضل «في الانتظار».
+            fail_waiting(&state);
             // مهلة صغيرة عشان آخر ملف يظهر «تم النقل» قبل النافذة.
             let handle = app.clone();
             std::thread::spawn(move || {
@@ -374,19 +390,12 @@ fn forward(app: &AppHandle, event: Event) {
         }
         Event::Failed { name, message } => {
             if let Ok(mut list) = state.arrivals.lock() {
-                // ملف اترفض وهو «في الانتظار» (مثلاً مجلد الحفظ مش متحدد)
-                // لازم يتعلّم كمان، مش يفضل مستني للأبد.
-                if name.is_empty() {
-                    for a in list.iter_mut() {
-                        if a.state == "run" || a.state == "wait" {
-                            a.state = "fail".to_string();
-                            a.message = Some(message.clone());
-                        }
-                    }
-                } else if let Some(a) = list
-                    .iter_mut()
-                    .find(|a| a.name == name && (a.state == "run" || a.state == "wait"))
-                {
+                // الصف اللي بيتنقل، ولو الرفض حصل في البداية يبقى لسه منتظر.
+                let found = list
+                    .iter()
+                    .position(|a| a.name == name && a.state == "run")
+                    .or_else(|| list.iter().position(|a| a.name == name && a.state == "wait"));
+                if let Some(a) = found.map(|i| &mut list[i]) {
                     a.state = "fail".to_string();
                     a.message = Some(message);
                 }
@@ -394,6 +403,15 @@ fn forward(app: &AppHandle, event: Event) {
         }
     }
     let _ = app.emit("state", state.snapshot());
+}
+
+fn fail_waiting(st: &State<AppState>) {
+    if let Ok(mut list) = st.arrivals.lock() {
+        for a in list.iter_mut().filter(|a| a.state == "wait") {
+            a.state = "fail".to_string();
+            a.message = Some("ما اتبعتش".to_string());
+        }
+    }
 }
 
 /// بيعرض ملخّص الدفعة مرة واحدة: اللي بياخد المسارات بيفضّيها، فأي نداء
@@ -538,7 +556,8 @@ fn main() {
                 settings: Mutex::new(settings),
                 arrivals: Mutex::new(Vec::new()),
                 connected: Mutex::new(false),
-                peers: Mutex::new(0),
+                connections: Mutex::new(0),
+                conn_gen: Mutex::new(0),
                 port: Mutex::new(port),
                 notice: Mutex::new(notice),
                 batch: Mutex::new(Vec::new()),

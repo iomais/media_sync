@@ -143,6 +143,29 @@ class SyncService extends ChangeNotifier {
     return _pc;
   }
 
+  /// تاريخ الكمبيوتر دلوقتي (مش المتخزن من اتصال قديم)، وإلا تاريخ التليفون.
+  Future<String> _batchDay() async {
+    TransferClient? client;
+    try {
+      final pc = await _ensurePc();
+      if (pc != null) {
+        client = TransferClient(host: pc.address, port: pc.port);
+        await client.connect();
+        if (client.serverDay.isNotEmpty) _pcDay = client.serverDay;
+        if (client.serverDay.isNotEmpty) return client.serverDay;
+      }
+    } catch (_) {
+      // هنستخدم تاريخ التليفون.
+    } finally {
+      try {
+        await client?.close();
+      } catch (_) {}
+    }
+    final now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(now.day)}-${two(now.month)}-${now.year}';
+  }
+
   /// بيبلّغ الكمبيوتر بقائمة الدفعة. لو الكمبيوتر مش عارف الرسالة دي
   /// (نسخة قديمة) بنكمّل عادي من غيرها.
   Future<void> _announceQueue(
@@ -150,7 +173,6 @@ class SyncService extends ChangeNotifier {
     required SyncMode mode,
     int? well,
     String? folder,
-    String? day,
   }) async {
     final items = <Map<String, dynamic>>[];
     for (final item in session.items) {
@@ -167,7 +189,11 @@ class SyncService extends ChangeNotifier {
         'name': item.name,
         'size': size,
         'target': mode.wire,
-        'day': mode == SyncMode.dhabaih ? item.dayLabel : (mode == SyncMode.adahi ? day : null),
+        'day': switch (mode) {
+          SyncMode.dhabaih => item.dayLabel,
+          SyncMode.adahi => item.batchDay,
+          SyncMode.abaar => null,
+        },
         'well': mode == SyncMode.abaar ? well : null,
         'folder': mode == SyncMode.adahi ? folder : null,
       });
@@ -235,13 +261,14 @@ class SyncService extends ChangeNotifier {
     await _keepScreenOn(true);
 
     try {
-      // أضاحي: يوم الدفعة بيتحدد مرة واحدة، فدفعة واحدة ماتتقسمش على يومين.
-      String? batchDay;
       if (mode == SyncMode.adahi) {
-        batchDay = _pcDay ?? _ownDayLabel();
+        final day = await _batchDay();
+        for (final item in session.items.where((i) => !i.isDone)) {
+          item.batchDay ??= day;
+        }
       }
 
-      await _announceQueue(session, mode: mode, well: well, folder: folder, day: batchDay);
+      await _announceQueue(session, mode: mode, well: well, folder: folder);
 
       for (final item in session.items) {
         if (_cancelled) break;
@@ -267,7 +294,6 @@ class SyncService extends ChangeNotifier {
               mode: mode,
               well: well,
               folder: folder,
-              day: batchDay,
               onProgress: (value) {
                 item.progress = value;
                 session.touch();
@@ -314,13 +340,6 @@ class SyncService extends ChangeNotifier {
       // بعد ما الحالة تتحدّث: إبلاغ الكمبيوتر إن الدفعة خلصت (مش مستنيينه).
       unawaited(_announceBatchEnd());
     }
-  }
-
-  /// تاريخ النهاردة على التليفون، لو الكمبيوتر لسه ماعرفناش تاريخه.
-  static String _ownDayLabel() {
-    final now = DateTime.now();
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${two(now.day)}-${two(now.month)}-${now.year}';
   }
 
   /// تاريخ الملف من اسمه (IMG_20261230_101500.jpg) — للملفات اللي جاية من

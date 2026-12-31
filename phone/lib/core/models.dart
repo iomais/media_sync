@@ -51,6 +51,9 @@ class MediaItem {
   /// بصمة المحتوى، بتتحسب وقت الإرسال وبنستخدمها نلاقي أصل الملف المشارك.
   String? sha256;
 
+  /// يوم دفعة الأضاحي، بيتثبّت أول مرة عشان إعادة المحاولة تنزل في نفس الفولدر.
+  String? batchDay;
+
   bool get isDone => state == ItemState.done;
 
   String get sizeLabel {
