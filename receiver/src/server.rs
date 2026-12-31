@@ -52,6 +52,11 @@ pub enum Event {
     },
     /// الدفعة خلصت: وقت ما نعرض الملخّص.
     BatchEnd,
+    /// اتصال سكت لحد المهلة وماكانش عليه ملف شغال: الملف اللي كان مستني
+    /// يبدأ على الاتصال ده ماوصلش.
+    TimedOut {
+        peer: String,
+    },
 }
 
 pub struct Handle {
@@ -87,13 +92,26 @@ pub fn start(store: Arc<Store>, events: Sender<Event>, port: u16) -> io::Result<
                         let mut current: Option<Begin> = None;
                         let mut greeted = false;
                         let mut complete = false;
-                        let _ = handle_conn(stream, store, events.clone(), peer.clone(), &mut current, &mut greeted, &mut complete);
+                        let mut timed_out = false;
+                        let _ = handle_conn(
+                            stream,
+                            store,
+                            events.clone(),
+                            peer.clone(),
+                            &mut current,
+                            &mut greeted,
+                            &mut complete,
+                            &mut timed_out,
+                        );
                         // الاتصال قفل وملفه لسه ما خلصش: هو بس اللي يفشل.
                         if let Some(req) = current.filter(|_| !complete) {
                             let _ = events.send(Event::Failed {
                                 name: req.name,
                                 message: "انقطع الاتصال".to_string(),
                             });
+                        }
+                        if timed_out {
+                            let _ = events.send(Event::TimedOut { peer: peer.clone() });
                         }
                         if greeted {
                             let _ = events.send(Event::PeerDisconnected { peer });
@@ -118,6 +136,7 @@ fn handle_conn(
     current: &mut Option<Begin>,
     greeted: &mut bool,
     complete: &mut bool,
+    timed_out: &mut bool,
 ) -> io::Result<()> {
     stream.set_nodelay(true)?;
     // مهلة طويلة: التليفون ممكن يحسب بصمة فيديو كبير والاتصال مفتوح.
@@ -165,11 +184,17 @@ fn handle_conn(
                 // بنحترم `complete`: ملف كان موجود خلاص على الكمبيوتر مايتعلّمش فاشل.
                 let req = current.take();
                 if !*complete {
-                    if let Some(req) = req {
-                        let _ = events.send(Event::Failed {
-                            name: req.name,
-                            message: "انقطع الاتصال".to_string(),
-                        });
+                    match req {
+                        Some(req) => {
+                            let _ = events.send(Event::Failed {
+                                name: req.name,
+                                message: "انقطع الاتصال".to_string(),
+                            });
+                        }
+                        // مفيش ملف شغال على الاتصال ده، بس كان مخصّص له ملف لسه
+                        // مابدأش (التليفون بيحسب البصمة والاتصال مفتوح): نقول
+                        // للواجهة تفشّل اللي مستني بدل ما يفضل «ما اتبعتش».
+                        None => *timed_out = true,
                     }
                 }
                 return Ok(());

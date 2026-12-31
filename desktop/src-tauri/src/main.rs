@@ -374,6 +374,19 @@ fn forward(app: &AppHandle, event: Event) {
                 *list = fresh;
             }
         }
+        Event::TimedOut { .. } => {
+            // اتصال سكت لحد المهلة وماكانش عليه ملف شغال: الملف اللي كان
+            // دوره في الدفعة ماوصلش، وبنقول السبب بصراحة بدل «ما اتبعتش».
+            if let Ok(mut list) = state.arrivals.lock() {
+                let running = list.iter().any(|a| a.state == "run");
+                if !running {
+                    if let Some(a) = list.iter_mut().find(|a| a.state == "wait") {
+                        a.state = "fail".to_string();
+                        a.message = Some("انقطع الاتصال".to_string());
+                    }
+                }
+            }
+        }
         Event::BatchEnd => {
             if let Ok(mut q) = state.queued.lock() {
                 *q = false;

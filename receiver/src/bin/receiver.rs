@@ -46,6 +46,7 @@ fn main() {
             Event::Failed { name, message } => eprintln!("failed {} {}", name, message),
             Event::Queued { items } => println!("queue {}", items.len()),
             Event::BatchEnd => println!("batch end"),
+            Event::TimedOut { peer } => eprintln!("timeout {}", peer),
         }
     }
 }
