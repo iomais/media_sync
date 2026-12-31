@@ -32,6 +32,8 @@ const int _kChunkOk = 0x83;
 const int _kEnd = 0x04;
 const int _kEndOk = 0x84;
 const int _kError = 0x85;
+const int _kPing = 0x05;
+const int _kPong = 0x86;
 const int _kQueue = 0x06;
 const int _kBatchEnd = 0x07;
 
@@ -115,6 +117,15 @@ class TransferClient {
     await _socket?.close();
     _socket = null;
     _iterator = null;
+  }
+
+  /// نبضة قصيرة: الكمبيوتر بيرد فورًا، وبيفضل عارف إن التطبيق مفتوح.
+  Future<void> ping() async {
+    await _writeFrame(_kPing, const <int>[]);
+    final (kind, _) = await _readFrame();
+    if (kind != _kPong) {
+      throw SyncError('ping', 'رد غريب على النبضة');
+    }
   }
 
   /// إبلاغ الكمبيوتر بقائمة الدفعة قبل ما نبدأ، عشان كل الملفات تظهر في

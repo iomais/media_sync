@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:photo_manager/photo_manager.dart';
 
 import 'discovery.dart';
+import 'presence.dart';
 import 'models.dart';
 import 'session.dart';
 import 'protocol.dart';
@@ -27,6 +28,8 @@ class SyncService extends ChangeNotifier {
   int _misses = 0;
 
   final PcFinder _finder = PcFinder();
+  late final Presence _presence = Presence(connect: _openPresence);
+  bool _disposed = false;
   PcInfo? _pc;
   SyncStatus _status = SyncStatus.idle;
   String? _lastError;
@@ -41,6 +44,22 @@ class SyncService extends ChangeNotifier {
   PcInfo? get pc => _pc;
   bool get isConnected => _pc != null;
   String? get lastError => _lastError;
+
+  /// حضور التطبيق على الكمبيوتر: «متصل» طول ما هو مفتوح.
+  void startPresence() => _presence.start();
+  Future<void> stopPresence() => _presence.stop();
+
+  Future<TransferClient?> _openPresence() async {
+    final pc = await _ensurePc();
+    if (pc == null) return null;
+    final client = TransferClient(host: pc.address, port: pc.port);
+    await client.connect();
+    if (client.serverDay.isNotEmpty && client.serverDay != _pcDay) {
+      _pcDay = client.serverDay;
+      if (!_disposed) notifyListeners();
+    }
+    return client;
+  }
 
   /// بيدوّر على الكمبيوتر ويحاول يفتح اتصال.
   Future<bool> connect() async {
@@ -420,6 +439,8 @@ class SyncService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _presence.stop();
     _poll.cancel();
     _finder.stop();
     super.dispose();

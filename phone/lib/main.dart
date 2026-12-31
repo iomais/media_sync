@@ -19,7 +19,7 @@ class MediaSenderApp extends StatefulWidget {
   State<MediaSenderApp> createState() => _MediaSenderAppState();
 }
 
-class _MediaSenderAppState extends State<MediaSenderApp> {
+class _MediaSenderAppState extends State<MediaSenderApp> with WidgetsBindingObserver {
   /// قائمة ذبائح وقائمة آبار منفصلتين، كل واحدة بحالة «تم النقل» بتاعتها.
   final SyncSession _dhabaih = SyncSession();
   final SyncSession _abaar = SyncSession();
@@ -38,7 +38,20 @@ class _MediaSenderAppState extends State<MediaSenderApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _startShareIntake();
+    // التطبيق مفتوح: الكمبيوتر يشوفه «متصل».
+    _service.startPresence();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // في الخلفية مافيش حضور ولا نبضات: التليفون مايتصحّاش على الفاضي.
+    if (state == AppLifecycleState.resumed) {
+      _service.startPresence();
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      _service.stopPresence();
+    }
   }
 
   /// لو التطبيق اتفتح من «مشاركة» في الجاليري، العدد يظهر على طول وبعدها
@@ -60,6 +73,8 @@ class _MediaSenderAppState extends State<MediaSenderApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _service.stopPresence();
     _shareIntake.dispose();
     _service.dispose();
     _sharedCount.dispose();

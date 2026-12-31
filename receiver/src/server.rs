@@ -93,6 +93,7 @@ pub fn start(store: Arc<Store>, events: Sender<Event>, port: u16) -> io::Result<
                         let mut greeted = false;
                         let mut complete = false;
                         let mut timed_out = false;
+                        let mut pinged = false;
                         let _ = handle_conn(
                             stream,
                             store,
@@ -102,6 +103,7 @@ pub fn start(store: Arc<Store>, events: Sender<Event>, port: u16) -> io::Result<
                             &mut greeted,
                             &mut complete,
                             &mut timed_out,
+                            &mut pinged,
                         );
                         // الاتصال قفل وملفه لسه ما خلصش: هو بس اللي يفشل.
                         if let Some(req) = current.filter(|_| !complete) {
@@ -137,6 +139,7 @@ fn handle_conn(
     greeted: &mut bool,
     complete: &mut bool,
     timed_out: &mut bool,
+    pinged: &mut bool,
 ) -> io::Result<()> {
     stream.set_nodelay(true)?;
     // مهلة طويلة: التليفون ممكن يحسب بصمة فيديو كبير والاتصال مفتوح.
@@ -194,7 +197,9 @@ fn handle_conn(
                         // مفيش ملف شغال على الاتصال ده، بس كان مخصّص له ملف لسه
                         // مابدأش (التليفون بيحسب البصمة والاتصال مفتوح): نقول
                         // للواجهة تفشّل اللي مستني بدل ما يفضل «ما اتبعتش».
-                        None => *timed_out = true,
+                        // اتصال حضور (نبضة) مش ملف: سكوته مش معناه إن ملف ضاع.
+                        None if !*pinged => *timed_out = true,
+                        None => {}
                     }
                 }
                 return Ok(());
@@ -304,7 +309,11 @@ fn handle_conn(
             kind::BATCH_END => {
                 let _ = events.send(Event::BatchEnd);
             }
-            kind::PING => proto::write_frame(&mut stream, kind::PONG, &[])?,
+            kind::PING => {
+                // نبضة الحضور: الاتصال ده مش بيحمل ملفات.
+                *pinged = true;
+                proto::write_frame(&mut stream, kind::PONG, &[])?
+            }
             _ => {
                 proto::write_error(&mut stream, "frame", "unknown frame")?;
             }
