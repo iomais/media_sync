@@ -4,11 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import 'models.dart';
-import 'protocol.dart';
 
 /// كل الملفات المختارة في الجلسة، مع حالتها.
 class SyncSession extends ChangeNotifier {
   final List<MediaItem> _items = [];
+
+  /// آخر سبب فشل في الحذف، بيتعرض للمستخدم.
+  String? lastDeleteError;
 
   List<MediaItem> get items => List.unmodifiable(_items);
   int get count => _items.length;
@@ -34,69 +36,115 @@ class SyncSession extends ChangeNotifier {
   }
 
   /// حذف الملفات اللي اتنقلت من التليفون نفسه، وبعد ما هو يدوس.
-  /// الملفات اللي ما اتنقلتش مبتتمسحش أبداً.
   ///
-  /// الملف المشارك نسخة مؤقتة، فبندوّر على أصله في الجاليري بالاسم والبصمة.
-  /// بترجع عدد الملفات اللي أصلها لسه موجود (ما اتلقاش أو الحذف اترفض)،
-  /// ودي بتفضل في القائمة.
+  /// كل الصور والفيديوهات بتتبعت في طلب واحد على طول، عشان نافذة تأكيد
+  /// أندرويد تظهر فوراً. بعدها بنمسح النسخ المؤقتة للملفات الجاية من
+  /// المشاركة، ولو النظام رفض حذف حاجة بنرجّع السبب.
+  ///
+  /// بترجع عدد الملفات اللي لسه موجودة على التليفون.
   Future<int> removeDone() async {
+    lastDeleteError = null;
     final done = _items.where((i) => i.isDone).toList();
-    final originals = <MediaItem, String>{};
+    if (done.isEmpty) return 0;
+
+    final ids = <String>[];
+    final shared = <MediaItem>[];
     for (final item in done) {
-      try {
-        final id = item.assetId ?? await _findOriginal(item);
-        if (id != null) originals[item] = id;
-      } catch (_) {
-        // ما قدرناش ندوّر على الأصل، الملف هيفضل.
+      final id = item.assetId;
+      if (id != null) {
+        ids.add(id);
+      } else {
+        shared.add(item);
       }
     }
 
+    // طلب واحد لكل الأصول (صور وفيديو مع بعض) — من غير أي بحث قبلها.
     var deleted = <String>{};
-    if (originals.isNotEmpty) {
+    String? refusal;
+    if (ids.isNotEmpty) {
       try {
-        deleted = (await PhotoManager.editor.deleteWithIds(originals.values.toList())).toSet();
-      } catch (_) {
-        // ممكن المستخدم يرفض الحذف في نافذة النظام.
+        final result = await PhotoManager.editor.deleteWithIds(ids);
+        deleted = result.toSet();
+      } catch (e) {
+        refusal = e.toString();
       }
     }
 
     var kept = 0;
     for (final item in done) {
-      if (!deleted.contains(originals[item])) {
-        kept++;
-        continue;
-      }
-      if (item.assetId == null) {
-        try {
-          final copy = File(item.path);
-          if (await copy.exists()) await copy.delete();
-        } catch (_) {
-          // النسخة المؤقتة ممكن تكون اتشالت خلاص.
-        }
-      }
-      _items.remove(item);
+      final id = item.assetId;
+      if (id != null && !deleted.contains(id)) kept++;
     }
+
+    // النسخ المؤقتة بتاعة المشاركة: بنمسح نسختها، وبعد ما نافذة النظام تخلص
+    // بندوّر على أصلها في الجاليري ونمسحه هو كمان.
+    final sharedOriginals = <MediaItem, String>{};
+    for (final item in shared) {
+      try {
+        final copy = File(item.path);
+        if (await copy.exists()) await copy.delete();
+      } catch (_) {
+        // النسخة المؤقتة ممكن تكون اتشالت خلاص.
+      }
+    }
+    final found = await _originalsFor(shared);
+    sharedOriginals.addAll(found);
+    var deletedShared = <String>{};
+    if (found.isNotEmpty) {
+      try {
+        deletedShared = (await PhotoManager.editor.deleteWithIds(found.values.toList())).toSet();
+      } catch (e) {
+        refusal ??= e.toString();
+      }
+      kept += found.values.where((id) => !deletedShared.contains(id)).length;
+    }
+
+    if (refusal != null) {
+      lastDeleteError = 'النظام رفض الحذف';
+    } else if (kept > 0) {
+      lastDeleteError = 'النظام ما حذفش $kept ملف';
+    }
+
+    final gone = <MediaItem>[];
+    for (final item in done) {
+      final id = item.assetId;
+      if (id != null) {
+        if (deleted.contains(id)) gone.add(item);
+      } else {
+        final original = sharedOriginals[item];
+        if (original == null || deletedShared.contains(original)) gone.add(item);
+      }
+    }
+    _items.removeWhere(gone.contains);
     notifyListeners();
     return kept;
   }
 
-  Future<String?> _findOriginal(MediaItem item) async {
-    final want = item.sha256;
-    if (want == null) return null;
-    final permission = await PhotoManager.requestPermissionExtend();
-    if (!permission.hasAccess) return null;
-    final albums = await PhotoManager.getAssetPathList(type: RequestType.common, onlyAll: true);
-    if (albums.isEmpty) return null;
-    for (var page = 0;; page++) {
-      final assets = await albums.first.getAssetListPaged(page: page, size: 200);
-      if (assets.isEmpty) return null;
-      for (final asset in assets) {
-        if (await asset.titleAsync != item.name) continue;
-        final file = await asset.originFile;
-        if (file == null || await file.length() != item.size) continue;
-        if (await TransferClient.sha256Of(file) == want) return asset.id;
+  /// بيدوّر على أصول الملفات المشاركة في الجاليري، بدفعة واحدة.
+  Future<Map<MediaItem, String>> _originalsFor(List<MediaItem> shared) async {
+    final out = <MediaItem, String>{};
+    if (shared.isEmpty) return out;
+    try {
+      final albums = await PhotoManager.getAssetPathList(type: RequestType.common, onlyAll: true);
+      if (albums.isEmpty) return out;
+      final all = albums.first;
+      final total = await all.assetCountAsync;
+      final end = total > 600 ? 600 : total;
+      if (end <= 0) return out;
+      final assets = await all.getAssetListRange(start: 0, end: end);
+      for (final item in shared) {
+        for (final asset in assets) {
+          if ((asset.title ?? '') != item.name) continue;
+          final file = await asset.originFile;
+          if (file == null || await file.length() != item.size) continue;
+          out[item] = asset.id;
+          break;
+        }
       }
+    } catch (_) {
+      // مش قادرين نقرأ الجاليري.
     }
+    return out;
   }
 
   /// يرجّع ملف «تم النقل» لقائمة الإرسال (مثلاً اتبعت لبئر غلط).

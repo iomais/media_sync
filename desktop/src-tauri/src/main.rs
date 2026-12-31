@@ -29,6 +29,13 @@ struct Arrival {
     message: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct Summary {
+    count: usize,
+    label: String,
+    folder: String,
+}
+
 struct AppState {
     store: Arc<Store>,
     settings: Mutex<Settings>,
@@ -36,6 +43,10 @@ struct AppState {
     connected: Mutex<bool>,
     port: Mutex<u16>,
     notice: Mutex<Option<String>>,
+    /// وجهات الملفات اللي وصلت في الدفعة الحالية، عشان نلخّصها في الآخر.
+    batch: Mutex<Vec<String>>,
+    batch_gen: Mutex<u64>,
+    summary: Mutex<Option<Summary>>,
 }
 
 impl AppState {
@@ -209,6 +220,41 @@ fn forward(app: &AppHandle, event: Event) {
         Event::Done {
             name, path, size, ..
         } => {
+            {
+                let mut batch = state.batch.lock().map(|b| b.clone()).unwrap_or_default();
+                batch.push(path.clone());
+                if let Ok(mut b) = state.batch.lock() {
+                    *b = batch.clone();
+                }
+                if let Ok(mut g) = state.batch_gen.lock() {
+                    *g += 1;
+                }
+                let generation = state.batch_gen.lock().map(|g| *g).unwrap_or(0);
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(4));
+                    let st = handle.state::<AppState>();
+                    let current = st.batch_gen.lock().map(|g| *g).unwrap_or(0);
+                    if current != generation {
+                        return;
+                    }
+                    let paths = {
+                        let mut b = match st.batch.lock() {
+                            Ok(b) => b,
+                            Err(_) => return,
+                        };
+                        std::mem::take(&mut *b)
+                    };
+                    if paths.is_empty() {
+                        return;
+                    }
+                    let summary = build_summary(&paths);
+                    if let Ok(mut slot) = st.summary.lock() {
+                        *slot = Some(summary);
+                    }
+                    show_summary_window(&handle);
+                });
+            }
             if let Ok(mut list) = state.arrivals.lock() {
                 if let Some(a) = list.iter_mut().find(|a| a.name == name && a.state == "run") {
                     a.state = "ok".to_string();
@@ -233,6 +279,86 @@ fn forward(app: &AppHandle, event: Event) {
         }
     }
     let _ = app.emit("state", state.snapshot());
+}
+
+/// ملخّص الدفعة: العدد، واسم المجلد، والمجلد اللي يفتح.
+fn build_summary(paths: &[String]) -> Summary {
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for p in paths {
+        if let Some(parent) = PathBuf::from(p).parent() {
+            let parent = parent.to_path_buf();
+            if !folders.iter().any(|f| f == &parent) {
+                folders.push(parent);
+            }
+        }
+    }
+    let folder = if folders.len() == 1 {
+        folders[0].clone()
+    } else {
+        common_parent(&folders).unwrap_or_else(|| folders.first().cloned().unwrap_or_default())
+    };
+    let label = folder
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    Summary {
+        count: paths.len(),
+        label,
+        folder: folder.display().to_string(),
+    }
+}
+
+fn common_parent(folders: &[PathBuf]) -> Option<PathBuf> {
+    let first = folders.first()?.clone();
+    let mut common = first;
+    for f in folders.iter().skip(1) {
+        while !f.starts_with(&common) {
+            if !common.pop() {
+                return None;
+            }
+        }
+    }
+    Some(common)
+}
+
+fn show_summary_window(app: &AppHandle) {
+    if let Some(existing) = app.get_webview_window("summary") {
+        let _ = existing.close();
+    }
+    let _ = tauri::WebviewWindowBuilder::new(app, "summary", tauri::WebviewUrl::App("summary.html".into()))
+        .title("تم الاستلام")
+        .inner_size(420.0, 240.0)
+        .decorations(false)
+        .always_on_top(true)
+        .resizable(false)
+        .center()
+        .build();
+}
+
+#[tauri::command]
+fn get_summary(state: State<AppState>) -> Option<Summary> {
+    state.summary.lock().ok().and_then(|s| s.clone())
+}
+
+#[tauri::command]
+fn open_summary_folder(state: State<AppState>) {
+    if let Some(summary) = state.summary.lock().ok().and_then(|s| s.clone()) {
+        #[cfg(windows)]
+        {
+            let _ = std::process::Command::new("explorer").arg(summary.folder).spawn();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = summary;
+        }
+    }
+}
+
+#[tauri::command]
+fn close_summary(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("summary") {
+        let _ = window.close();
+    }
 }
 
 fn main() {
@@ -260,6 +386,9 @@ fn main() {
                 connected: Mutex::new(false),
                 port: Mutex::new(port),
                 notice: Mutex::new(notice),
+                batch: Mutex::new(Vec::new()),
+                batch_gen: Mutex::new(0),
+                summary: Mutex::new(None),
             });
 
             let handle = app.handle().clone();
@@ -271,7 +400,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, pick_root, set_root, reveal
+            get_state, pick_root, set_root, reveal, get_summary, open_summary_folder, close_summary
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the window");

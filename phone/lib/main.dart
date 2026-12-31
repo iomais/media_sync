@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
-import 'core/models.dart';
 import 'core/session.dart';
 import 'core/share_intake.dart';
 import 'core/sync_service.dart';
@@ -21,7 +20,16 @@ class MediaSenderApp extends StatefulWidget {
 }
 
 class _MediaSenderAppState extends State<MediaSenderApp> {
-  final SyncSession _session = SyncSession();
+  /// قائمة ذبائح وقائمة آبار منفصلتين، كل واحدة بحالة «تم النقل» بتاعتها.
+  final SyncSession _dhabaih = SyncSession();
+  final SyncSession _abaar = SyncSession();
+
+  /// الملفات الجاية من المشاركة، لحد ما يختار ذبائح أو آبار.
+  final SyncSession _shared = SyncSession();
+
+  /// عدد الملفات المشاركة، بيظهر فوراً قبل ما الملفات تتحمّل.
+  final ValueNotifier<int> _sharedCount = ValueNotifier<int>(0);
+
   final SyncService _service = SyncService();
   final ShareIntake _shareIntake = ShareIntake();
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
@@ -32,23 +40,28 @@ class _MediaSenderAppState extends State<MediaSenderApp> {
     _startShareIntake();
   }
 
-  /// لو التطبيق اتفتح من «مشاركة» في الجاليري، الملفات بتكون جاهزة.
+  /// لو التطبيق اتفتح من «مشاركة» في الجاليري، العدد يظهر على طول وبعدها
+  /// الملفات تتجهّز.
   Future<void> _startShareIntake() async {
     final initial = await _shareIntake.start();
-    if (initial.isNotEmpty) {
-      _session.addAll(await SyncService.itemsFromPaths(initial));
-    }
-    _shareIntake.stream.listen((paths) async {
-      if (paths.isEmpty) return;
-      _session.addAll(await SyncService.itemsFromPaths(paths));
-      _navigatorKey.currentState?.popUntil((route) => route.isFirst);
-    });
+    _ingest(initial);
+    _shareIntake.stream.listen(_ingest);
+  }
+
+  Future<void> _ingest(List<String> paths) async {
+    if (paths.isEmpty) return;
+    _sharedCount.value = paths.length;
+    final items = await SyncService.itemsFromPaths(paths);
+    _shared.addAll(items);
+    _sharedCount.value = _shared.count;
+    _navigatorKey.currentState?.popUntil((route) => route.isFirst);
   }
 
   @override
   void dispose() {
     _shareIntake.dispose();
     _service.dispose();
+    _sharedCount.dispose();
     super.dispose();
   }
 
@@ -72,7 +85,13 @@ class _MediaSenderAppState extends State<MediaSenderApp> {
           child: child ?? const SizedBox.shrink(),
         );
       },
-      home: HomeScreen(session: _session, service: _service),
+      home: HomeScreen(
+        dhabaih: _dhabaih,
+        abaar: _abaar,
+        shared: _shared,
+        sharedCount: _sharedCount,
+        service: _service,
+      ),
     );
   }
 }

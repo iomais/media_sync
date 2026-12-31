@@ -196,6 +196,9 @@ document.getElementById('btn-close').addEventListener('click', () => appWindow.c
 
 listen('state', (event) => render(event.payload));
 refresh();
+// شبكة أمان: نسأل عن الحالة كل ثانيتين كمان، عشان القائمة تتحدّث لايف دايماً.
+setInterval(refresh, 2000);
+window.addEventListener('focus', refresh);
 </script>
 </body>
 </html>

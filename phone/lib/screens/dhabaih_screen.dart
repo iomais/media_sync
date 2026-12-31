@@ -47,10 +47,9 @@ class _DhabaihScreenState extends State<DhabaihScreen> {
   }
 
   Future<void> _removeDone() async {
-    final kept = await widget.session.removeDone();
-    if (mounted && kept > 0) {
-      showNotice(context, '$kept ملفات ما اتمسحتش من التليفون');
-    }
+    await widget.session.removeDone();
+    final error = widget.session.lastDeleteError;
+    if (mounted && error != null) showNotice(context, error);
   }
 
   void _showError() {

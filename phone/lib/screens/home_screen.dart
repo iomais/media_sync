@@ -10,9 +10,19 @@ import 'picker_screen.dart';
 
 /// الشاشة الأولى: اختيار ذبائح أو آبار، وحالة الاتصال بالكمبيوتر.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.session, required this.service});
+  const HomeScreen({
+    super.key,
+    required this.dhabaih,
+    required this.abaar,
+    required this.shared,
+    required this.sharedCount,
+    required this.service,
+  });
 
-  final SyncSession session;
+  final SyncSession dhabaih;
+  final SyncSession abaar;
+  final SyncSession shared;
+  final ValueNotifier<int> sharedCount;
   final SyncService service;
 
   @override
@@ -39,45 +49,46 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _openPicker() async {
+  SyncSession _sessionFor(SyncMode mode) =>
+      mode == SyncMode.dhabaih ? widget.dhabaih : widget.abaar;
+
+  Future<void> _openPicker(SyncSession target) async {
     final picked = await Navigator.of(context).push<List<MediaItem>>(
       MaterialPageRoute(builder: (_) => const PickerScreen()),
     );
     if (picked == null || picked.isEmpty) return;
-    widget.session.addAll(picked);
+    target.addAll(picked);
   }
 
   Future<void> _openMode(SyncMode mode) async {
-    if (widget.session.isEmpty) {
-      await _openPicker();
-      if (widget.session.isEmpty) return;
+    final target = _sessionFor(mode);
+
+    // الملفات المشاركة بتدخل القائمة اللي بيختارها.
+    if (widget.shared.count > 0) {
+      target.addAll(widget.shared.items);
+      widget.shared.clear();
+    }
+
+    if (target.isEmpty) {
+      await _openPicker(target);
+      if (target.isEmpty) return;
     }
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => mode == SyncMode.dhabaih
-            ? DhabaihScreen(session: widget.session, service: widget.service)
-            : AbaarScreen(session: widget.session, service: widget.service),
+            ? DhabaihScreen(session: target, service: widget.service)
+            : AbaarScreen(session: target, service: widget.service),
       ),
     );
+    if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     final connected = widget.service.isConnected;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('نقل الوسائط'),
-        actions: [
-          IconButton(
-            onPressed: _openPicker,
-            icon: const Icon(Icons.add_rounded),
-            color: AppColors.green,
-            tooltip: '',
-          ),
-          const SizedBox(width: 6),
-        ],
-      ),
+      appBar: AppBar(title: const Text('نقل الوسائط')),
       body: Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
         child: Column(
@@ -88,21 +99,31 @@ class _HomeScreenState extends State<HomeScreen> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                _StatusPill(connected: connected, searching: widget.service.status == SyncStatus.searching),
-                if (widget.session.count > 0)
-                  _CountPill(count: widget.session.count),
+                _StatusPill(
+                  connected: connected,
+                  searching: widget.service.status == SyncStatus.searching,
+                ),
+                ValueListenableBuilder<int>(
+                  valueListenable: widget.sharedCount,
+                  builder: (context, count, _) {
+                    if (count <= 0) return const SizedBox.shrink();
+                    return _CountPill(count: count);
+                  },
+                ),
               ],
             ),
             const SizedBox(height: 20),
             _ModeCard(
               label: 'ذبائح',
               icon: Icons.photo_library_outlined,
+              count: widget.dhabaih.count,
               onTap: () => _openMode(SyncMode.dhabaih),
             ),
             const SizedBox(height: 16),
             _ModeCard(
               label: 'آبار',
               icon: Icons.water_drop_outlined,
+              count: widget.abaar.count,
               onTap: () => _openMode(SyncMode.abaar),
             ),
           ],
@@ -178,10 +199,16 @@ class _CountPill extends StatelessWidget {
 }
 
 class _ModeCard extends StatelessWidget {
-  const _ModeCard({required this.label, required this.icon, required this.onTap});
+  const _ModeCard({
+    required this.label,
+    required this.icon,
+    required this.count,
+    required this.onTap,
+  });
 
   final String label;
   final IconData icon;
+  final int count;
   final VoidCallback onTap;
 
   @override
@@ -217,6 +244,18 @@ class _ModeCard extends StatelessWidget {
                   style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
                 ),
               ),
+              if (count > 0)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text(
+                    '$count',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.muted,
+                    ),
+                  ),
+                ),
               const Icon(Icons.chevron_left_rounded, color: Color(0xFFAEB9B0), size: 26),
             ],
           ),

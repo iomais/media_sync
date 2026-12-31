@@ -6,8 +6,7 @@ import 'package:photo_manager/photo_manager.dart';
 import '../core/models.dart';
 import '../theme.dart';
 
-/// اختيار الملفات من الجاليري: صور وفيديو، تحديد متعدد.
-/// بيرجع قائمة MediaItem فيها الملف الأصلي وتاريخه الحقيقي ومعرّفه في الجاليري.
+/// اختيار الملفات من الجاليري: صور وفيديو، تحديد متعدد، ومعرض ألبومات فوق الشبكة.
 class PickerScreen extends StatefulWidget {
   const PickerScreen({super.key});
 
@@ -20,7 +19,8 @@ class _PickerScreenState extends State<PickerScreen> {
   final Set<String> _selected = <String>{};
   final ScrollController _scroll = ScrollController();
 
-  AssetPathEntity? _all;
+  List<AssetPathEntity> _albums = const [];
+  AssetPathEntity? _album;
   int _page = 0;
   bool _hasMore = true;
   bool _loading = true;
@@ -49,23 +49,37 @@ class _PickerScreenState extends State<PickerScreen> {
       });
       return;
     }
-    final paths = await PhotoManager.getAssetPathList(
-      type: RequestType.common,
-      onlyAll: true,
-    );
-    if (paths.isEmpty) {
+    final albums = await PhotoManager.getAssetPathList(type: RequestType.common);
+    if (albums.isEmpty) {
       setState(() => _loading = false);
       return;
     }
-    _all = paths.first;
+    _albums = albums;
+    _album = albums.firstWhere(
+      (a) => a.isAll,
+      orElse: () => albums.first,
+    );
+    await _loadPage();
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _selectAlbum(AssetPathEntity album) async {
+    if (album.id == _album?.id) return;
+    setState(() {
+      _album = album;
+      _assets.clear();
+      _page = 0;
+      _hasMore = true;
+      _loading = true;
+    });
     await _loadPage();
     if (mounted) setState(() => _loading = false);
   }
 
   Future<void> _loadPage() async {
-    final all = _all;
-    if (all == null || !_hasMore) return;
-    final items = await all.getAssetListPaged(page: _page, size: 60);
+    final album = _album;
+    if (album == null || !_hasMore) return;
+    final items = await album.getAssetListPaged(page: _page, size: 60);
     if (items.isEmpty) {
       _hasMore = false;
       return;
@@ -104,6 +118,7 @@ class _PickerScreenState extends State<PickerScreen> {
           path: file.path,
           name: name,
           size: await file.length(),
+          // تاريخ التصوير من الجاليري هو الأساس.
           fileDate: asset.createDateTime,
           isVideo: asset.type == AssetType.video,
           assetId: asset.id,
@@ -114,11 +129,17 @@ class _PickerScreenState extends State<PickerScreen> {
     Navigator.of(context).pop<List<MediaItem>>(out);
   }
 
+  String _albumLabel(AssetPathEntity album) {
+    if (album.isAll) return 'الكل';
+    final name = album.name.trim();
+    return name.isEmpty ? 'ألبوم' : name;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('الملفات')),
-      body: _loading
+      body: _loading && _assets.isEmpty
           ? const SizedBox.shrink()
           : _denied
               ? Center(
@@ -127,25 +148,66 @@ class _PickerScreenState extends State<PickerScreen> {
                     child: const Text('فتح إعدادات الصلاحيات'),
                   ),
                 )
-              : GridView.builder(
-                  controller: _scroll,
-                  padding: const EdgeInsets.all(10),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 3,
-                    mainAxisSpacing: 6,
-                    crossAxisSpacing: 6,
-                  ),
-                  itemCount: _assets.length,
-                  itemBuilder: (context, index) {
-                    final asset = _assets[index];
-                    return _Tile(
-                      asset: asset,
-                      selected: _selected.contains(asset.id),
-                      onTap: () => _toggle(asset),
-                    );
-                  },
+              : Column(
+                  children: [
+                    SizedBox(
+                      height: 48,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        itemCount: _albums.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (context, index) {
+                          final album = _albums[index];
+                          final active = album.id == _album?.id;
+                          return GestureDetector(
+                            onTap: () => _selectAlbum(album),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: active ? AppColors.mintBg : Colors.white,
+                                border: Border.all(
+                                  color: active ? AppColors.green : AppColors.line,
+                                ),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                _albumLabel(album),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: active ? AppColors.green : AppColors.muted,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    Expanded(
+                      child: GridView.builder(
+                        controller: _scroll,
+                        padding: const EdgeInsets.all(10),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 6,
+                          crossAxisSpacing: 6,
+                        ),
+                        itemCount: _assets.length,
+                        itemBuilder: (context, index) {
+                          final asset = _assets[index];
+                          return _Tile(
+                            asset: asset,
+                            selected: _selected.contains(asset.id),
+                            onTap: () => _toggle(asset),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
                 ),
-      bottomNavigationBar: _loading || _denied
+      bottomNavigationBar: _loading && _assets.isEmpty
           ? null
           : Container(
               height: 86,

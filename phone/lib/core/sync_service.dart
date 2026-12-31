@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
+import 'package:photo_manager/photo_manager.dart';
 
 import 'discovery.dart';
 import 'models.dart';
@@ -251,7 +252,7 @@ class SyncService extends ChangeNotifier {
   }
 
   /// بتبني عنصر من مسار ملف على التليفون.
-  static Future<MediaItem?> itemFromPath(String path) async {
+  static Future<MediaItem?> itemFromPath(String path, {Map<String, DateTime>? knownDates}) async {
     final file = File(path);
     if (!await file.exists()) return null;
     final stat = await file.stat();
@@ -262,15 +263,38 @@ class SyncService extends ChangeNotifier {
       path: path,
       name: name,
       size: stat.size,
-      fileDate: dateFromName(name) ?? stat.modified,
+      fileDate: knownDates?[name] ?? dateFromName(name) ?? stat.modified,
       isVideo: videoExts.contains(ext),
     );
   }
 
+  /// تاريخ التصوير من الجاليري لكل الأسماء اللي بنعرفها، بدفعة واحدة.
+  /// اسم الملف بيبقى احتياطي بس.
+  static Future<Map<String, DateTime>> galleryDates() async {
+    final out = <String, DateTime>{};
+    try {
+      final albums = await PhotoManager.getAssetPathList(type: RequestType.common, onlyAll: true);
+      if (albums.isEmpty) return out;
+      final all = albums.first;
+      final total = await all.assetCountAsync;
+      final end = total > 600 ? 600 : total;
+      if (end <= 0) return out;
+      final assets = await all.getAssetListRange(start: 0, end: end);
+      for (final asset in assets) {
+        final name = asset.title;
+        if (name != null) out[name] = asset.createDateTime;
+      }
+    } catch (_) {
+      // مش قادرين نقرأ الجاليري، هنرجع لاسم الملف.
+    }
+    return out;
+  }
+
   static Future<List<MediaItem>> itemsFromPaths(Iterable<String> paths) async {
+    final dates = await galleryDates();
     final out = <MediaItem>[];
     for (final path in paths) {
-      final item = await itemFromPath(path);
+      final item = await itemFromPath(path, knownDates: dates);
       if (item != null) out.add(item);
     }
     return out;
