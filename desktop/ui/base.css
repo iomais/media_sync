@@ -19,7 +19,7 @@ body{font-family:'Cairo','Segoe UI',sans-serif;color:var(--ink);background:var(-
 .tbtn:hover{background:rgba(255,255,255,.10)}
 .tbtn.close:hover{background:#C62828;color:#fff}
 .body{flex:1;padding:18px 20px 20px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
-.folders{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.folders{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
 .fcard{background:#fff;border:1px solid var(--line);border-radius:14px;padding:13px 15px;display:flex;align-items:center;gap:14px}
 .fcard .lab{font-size:12.5px;color:var(--muted);font-weight:600}
 .fcard .p{font-size:13.5px;font-weight:700;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:20px}

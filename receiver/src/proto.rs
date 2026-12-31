@@ -45,6 +45,9 @@ pub enum Target {
     /// آبار: `<root>/Media/Well No.<n>/` — ولو الجذر نفسه منتهي بـ Media،
     /// المجلد بيبقى `<root>/Well No.<n>/` من غير تكرار.
     Abaar,
+    /// أضاحي: `<root>/DD-MM-YYYY/<اسم الفولدر>/` — فولدر لكل دفعة، والتاريخ
+    /// يوم الاستلام على الكمبيوتر.
+    Adahi,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +60,10 @@ pub struct Hello {
 pub struct HelloOk {
     pub version: u32,
     pub name: String,
+    /// تاريخ الكمبيوتر النهاردة (DD-MM-YYYY): التليفون بيعرضه في شاشة الأضاحي
+    /// عشان اليوم اللي بيتكتب هو نفسه اللي الملفات بتنزل جواه.
+    #[serde(default)]
+    pub day: String,
 }
 
 /// One file the phone wants to send.
@@ -72,6 +79,9 @@ pub struct Begin {
     pub day: Option<String>,
     #[serde(default)]
     pub well: Option<u32>,
+    /// اسم فولدر دفعة الأضاحي زي ما الكمبيوتر حدده. فاضي = الكمبيوتر يرقّم.
+    #[serde(default)]
+    pub folder: Option<String>,
     pub name: String,
     pub size: u64,
     #[serde(default)]
@@ -95,6 +105,8 @@ pub struct QueueItem {
     pub day: Option<String>,
     #[serde(default)]
     pub well: Option<u32>,
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

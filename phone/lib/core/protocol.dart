@@ -60,6 +60,9 @@ class TransferClient {
   final String host;
   final int port;
 
+  /// تاريخ الكمبيوتر وقت آخر اتصال (DD-MM-YYYY)، فاضي لو مش معروف.
+  String serverDay = '';
+
   Socket? _socket;
   StreamIterator<List<int>>? _iterator;
   List<int> _buffer = const [];
@@ -98,6 +101,13 @@ class TransferClient {
     if (kind != _kHelloOk) {
       throw SyncError('hello', utf8.decode(body, allowMalformed: true));
     }
+    // تاريخ الكمبيوتر: شاشة الأضاحي بتعرضه عشان اليوم يبقى هو هو.
+    try {
+      final hello = jsonDecode(utf8.decode(body)) as Map<String, dynamic>;
+      serverDay = (hello['day'] as String?)?.trim() ?? '';
+    } catch (_) {
+      serverDay = '';
+    }
   }
 
   Future<void> close() async {
@@ -122,6 +132,7 @@ class TransferClient {
     MediaItem item, {
     required SyncMode mode,
     int? well,
+    String? folder,
     void Function(double progress)? onProgress,
   }) async {
     final file = File(item.path);
@@ -134,15 +145,18 @@ class TransferClient {
     item.sha256 = digest;
     final request = <String, dynamic>{
       'transfer_id': await transferIdFor(file, size),
-      'target': mode == SyncMode.dhabaih ? 'dhabaih' : 'abaar',
+      'target': mode.wire,
       'name': item.name,
       'size': size,
       'sha256': digest,
     };
-    if (mode == SyncMode.dhabaih) {
-      request['day'] = item.dayLabel;
-    } else {
-      request['well'] = well;
+    switch (mode) {
+      case SyncMode.dhabaih:
+        request['day'] = item.dayLabel;
+      case SyncMode.abaar:
+        request['well'] = well;
+      case SyncMode.adahi:
+        request['folder'] = folder;
     }
 
     await _writeJson(_kBegin, request);
@@ -268,6 +282,7 @@ class TransferClient {
       'root folder not set': 'مجلد الحفظ مش متحدد على الكمبيوتر',
       'sha256 mismatch': 'الملف وصل تالف، ابعته تاني',
       'invalid well': 'رقم البئر غلط',
+      'missing folder': 'اسم الدفعة مش موجود',
       'empty file': 'الملف فارغ',
       'bad name': 'اسم الملف مش مقبول',
     };

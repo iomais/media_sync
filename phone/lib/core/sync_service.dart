@@ -33,6 +33,10 @@ class SyncService extends ChangeNotifier {
   bool _cancelled = false;
   TransferClient? _client;
 
+  /// تاريخ الكمبيوتر (DD-MM-YYYY) من آخر اتصال ناجح، عشان شاشة الأضاحي تعرضه.
+  String? _pcDay;
+  String? get pcDay => _pcDay;
+
   SyncStatus get status => _status;
   PcInfo? get pc => _pc;
   bool get isConnected => _pc != null;
@@ -57,6 +61,7 @@ class SyncService extends ChangeNotifier {
     try {
       final client = TransferClient(host: found.address, port: found.port);
       await client.connect();
+      if (client.serverDay.isNotEmpty) _pcDay = client.serverDay;
       await client.close();
     } catch (e) {
       _lastError = e.toString();
@@ -129,6 +134,7 @@ class SyncService extends ChangeNotifier {
     try {
       final probe = TransferClient(host: found.address, port: found.port);
       await probe.connect();
+      if (probe.serverDay.isNotEmpty) _pcDay = probe.serverDay;
       await probe.close();
       _pc = found;
     } catch (_) {
@@ -143,6 +149,7 @@ class SyncService extends ChangeNotifier {
     SyncSession session, {
     required SyncMode mode,
     int? well,
+    String? folder,
   }) async {
     final items = <Map<String, dynamic>>[];
     for (final item in session.items) {
@@ -158,9 +165,10 @@ class SyncService extends ChangeNotifier {
         'transfer_id': await TransferClient.transferIdFor(file, size),
         'name': item.name,
         'size': size,
-        'target': mode == SyncMode.dhabaih ? 'dhabaih' : 'abaar',
+        'target': mode.wire,
         'day': mode == SyncMode.dhabaih ? item.dayLabel : null,
         'well': mode == SyncMode.abaar ? well : null,
+        'folder': mode == SyncMode.adahi ? folder : null,
       });
     }
     if (items.isEmpty) return;
@@ -204,6 +212,7 @@ class SyncService extends ChangeNotifier {
     required SyncSession session,
     required SyncMode mode,
     int? well,
+    String? folder,
     int attempts = 3,
   }) async {
     if (_pc == null) {
@@ -223,9 +232,10 @@ class SyncService extends ChangeNotifier {
     _lastError = null;
     notifyListeners();
     await _keepScreenOn(true);
-    await _announceQueue(session, mode: mode, well: well);
 
     try {
+      await _announceQueue(session, mode: mode, well: well, folder: folder);
+
       for (final item in session.items) {
         if (_cancelled) break;
         if (item.state == ItemState.done) continue;
@@ -249,6 +259,7 @@ class SyncService extends ChangeNotifier {
               item,
               mode: mode,
               well: well,
+              folder: folder,
               onProgress: (value) {
                 item.progress = value;
                 session.touch();

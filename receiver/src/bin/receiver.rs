@@ -1,6 +1,6 @@
 //! Headless runner, used to try the receiver on a machine without the window.
 //!
-//! media-receiver <ذبائح root> <آبار root> [port]
+//! media-receiver <ذبائح root> <آبار root> [أضاحي root] [port]
 
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
@@ -12,12 +12,13 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let dhabaih = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| "dhabaih".to_string()));
     let abaar = PathBuf::from(args.get(2).cloned().unwrap_or_else(|| "abaar".to_string()));
+    let adahi = PathBuf::from(args.get(3).cloned().unwrap_or_else(|| "adahi".to_string()));
     let port: u16 = args
-        .get(3)
+        .get(4)
         .and_then(|p| p.parse().ok())
         .unwrap_or(media_receiver::proto::TCP_PORT);
 
-    let store = Arc::new(Store::new(dhabaih, abaar));
+    let store = Arc::new(Store::new(dhabaih, abaar, adahi));
     let (tx, rx) = channel();
     let handle = match server::start(store, tx, port) {
         Ok(h) => h,

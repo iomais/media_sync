@@ -132,6 +132,7 @@ fn handle_conn(
         &HelloOk {
             version: proto::VERSION,
             name: proto::hostname(),
+            day: crate::store::today_label(),
         },
     )?;
     let _ = events.send(Event::PeerConnected { peer: peer.clone() });

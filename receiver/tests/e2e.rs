@@ -78,6 +78,7 @@ fn dhabaih_req(name: &str, size: u64) -> Begin {
         target: Target::Dhabaih,
         day: Some("30-12-2026".to_string()),
         well: None,
+        folder: None,
         name: name.to_string(),
         size,
         sha256: None,
@@ -87,7 +88,7 @@ fn dhabaih_req(name: &str, size: u64) -> Begin {
 #[test]
 fn dhabaih_lands_in_day_folder() {
     let root = temp_root("dhab");
-    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار")));
+    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار"), root.join("أضاحي")));
     let (tx, _rx) = channel();
     let h = server::start(store, tx, 0).unwrap();
 
@@ -112,7 +113,7 @@ fn dhabaih_lands_in_day_folder() {
 #[test]
 fn abaar_lands_under_media_well_folder() {
     let root = temp_root("abaar");
-    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار")));
+    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار"), root.join("أضاحي")));
     let (tx, _rx) = channel();
     let h = server::start(store, tx, 0).unwrap();
 
@@ -123,6 +124,7 @@ fn abaar_lands_under_media_well_folder() {
         target: Target::Abaar,
         day: None,
         well: Some(251),
+        folder: None,
         name: "VID_20261230_121040.mp4".to_string(),
         size: data.len() as u64,
         sha256: None,
@@ -139,7 +141,7 @@ fn abaar_lands_under_media_well_folder() {
 #[test]
 fn interrupted_transfer_resumes_where_it_stopped() {
     let root = temp_root("resume");
-    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار")));
+    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار"), root.join("أضاحي")));
     let (tx, _rx) = channel();
     let h = server::start(store, tx, 0).unwrap();
 
@@ -167,7 +169,7 @@ fn interrupted_transfer_resumes_where_it_stopped() {
 #[test]
 fn same_file_twice_is_not_duplicated() {
     let root = temp_root("dupe");
-    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار")));
+    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار"), root.join("أضاحي")));
     let (tx, _rx) = channel();
     let h = server::start(store, tx, 0).unwrap();
 
@@ -197,7 +199,7 @@ fn same_file_twice_is_not_duplicated() {
 #[test]
 fn sha256_is_checked_before_the_file_is_accepted() {
     let root = temp_root("sha");
-    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار")));
+    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار"), root.join("أضاحي")));
     let (tx, _rx) = channel();
     let h = server::start(store, tx, 0).unwrap();
 
@@ -208,6 +210,7 @@ fn sha256_is_checked_before_the_file_is_accepted() {
         target: Target::Dhabaih,
         day: Some("30-12-2026".to_string()),
         well: None,
+        folder: None,
         name: "IMG_sha.jpg".to_string(),
         size: data.len() as u64,
         sha256: Some("0000000000000000000000000000000000000000000000000000000000000000".to_string()),
@@ -227,7 +230,7 @@ fn sha256_is_checked_before_the_file_is_accepted() {
 #[test]
 fn bad_day_and_bad_well_are_refused() {
     let root = temp_root("bad");
-    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار")));
+    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار"), root.join("أضاحي")));
     let (tx, _rx) = channel();
     let h = server::start(store, tx, 0).unwrap();
 
@@ -250,7 +253,7 @@ fn bad_day_and_bad_well_are_refused() {
 #[test]
 fn a_name_with_a_path_cannot_escape_the_root() {
     let root = temp_root("escape");
-    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار")));
+    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار"), root.join("أضاحي")));
     let (tx, _rx) = channel();
     let h = server::start(store, tx, 0).unwrap();
 
@@ -272,7 +275,7 @@ fn a_name_with_a_path_cannot_escape_the_root() {
 fn same_name_and_size_with_different_content_is_kept() {
     use sha2::{Digest, Sha256};
     let root = temp_root("collide");
-    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار")));
+    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار"), root.join("أضاحي")));
     let (tx, _rx) = channel();
     let h = server::start(store, tx, 0).unwrap();
 
@@ -297,7 +300,7 @@ fn same_name_and_size_with_different_content_is_kept() {
 #[test]
 fn queue_and_batch_end_are_reported() {
     let root = temp_root("queue");
-    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار")));
+    let store = Arc::new(Store::new(root.join("ذبائح"), root.join("آبار"), root.join("أضاحي")));
     let (tx, rx) = channel();
     let h = server::start(store, tx, 0).unwrap();
 
@@ -311,6 +314,7 @@ fn queue_and_batch_end_are_reported() {
                 target: Target::Dhabaih,
                 day: Some("30-12-2026".to_string()),
                 well: None,
+                folder: None,
             },
             QueueItem {
                 transfer_id: "tid-b".to_string(),
@@ -319,6 +323,7 @@ fn queue_and_batch_end_are_reported() {
                 target: Target::Abaar,
                 day: None,
                 well: Some(277),
+                folder: None,
             },
         ],
     };
@@ -341,4 +346,36 @@ fn queue_and_batch_end_are_reported() {
     }
     assert_eq!(queued, Some(2), "queue was not announced");
     assert!(ended, "batch end was not reported");
+}
+
+#[test]
+fn adahi_batch_lands_in_today_then_its_folder() {
+    let root = temp_root("adahi");
+    let store = Arc::new(Store::new(
+        root.join("ذبائح"),
+        root.join("آبار"),
+        root.join("أضاحي"),
+    ));
+    let (tx, _rx) = channel();
+    let h = server::start(store, tx, 0).unwrap();
+
+    // الاسم جاي من التليفون مع الإرسال نفسه.
+    let data = b"adahi bytes".to_vec();
+    let mut s = connect(h.port);
+    let req = Begin {
+        transfer_id: "tid-adahi".to_string(),
+        target: Target::Adahi,
+        day: None,
+        well: None,
+        folder: Some("دفعة 1".to_string()),
+        name: "IMG_20261231_120000.jpg".to_string(),
+        size: data.len() as u64,
+        sha256: None,
+    };
+    send_begin(&mut s, &req);
+    send_chunk(&mut s, 0, &data);
+    let end = send_end(&mut s);
+    assert_eq!(fs::read(&end.path).unwrap(), data);
+    let expected = root.join("أضاحي").join(media_receiver::store::today_label()).join("دفعة 1");
+    assert_eq!(PathBuf::from(&end.path), expected.join("IMG_20261231_120000.jpg"));
 }

@@ -39,6 +39,13 @@
         </div>
         <div class="chg" data-kind="abaar">تغيير</div>
       </div>
+      <div class="fcard">
+        <div style="flex:1;min-width:0">
+          <div class="lab">مجلد الأضاحي</div>
+          <div class="p" id="adahi-path"></div>
+        </div>
+        <div class="chg" data-kind="adahi">تغيير</div>
+      </div>
     </div>
 
     <div class="hrow">
@@ -74,6 +81,22 @@ function fmtSize(bytes) {
   return Math.max(1, Math.round(bytes / 1024)) + ' KB';
 }
 
+// أقرب مجلد جذر للملف ده: أطول مسار مطابق من التلاتة.
+function rootFor(dest) {
+  const options = [
+    { root: last.abaar_root || '', label: 'آبار' },
+    { root: last.dhabaih_root || '', label: 'ذبائح' },
+    { root: last.adahi_root || '', label: 'أضاحي' },
+  ].filter((o) => o.root);
+  let best = null;
+  for (const option of options) {
+    if (dest.toLowerCase().startsWith(option.root.toLowerCase())) {
+      if (!best || option.root.length > best.root.length) best = option;
+    }
+  }
+  return best || { root: '', label: '' };
+}
+
 function pathCell(dest, root, label, fileName) {
   const el = document.createElement('div');
   el.className = 'dest';
@@ -90,6 +113,8 @@ function pathCell(dest, root, label, fileName) {
   segs.forEach((seg, i) => {
     if (i) el.appendChild(document.createTextNode('\\'));
     const b = document.createElement('bdi');
+    // اسم فولدر عربي جوه مسار لاتيني: كل جزء بيتحدد اتجاهه بنفسه.
+    b.setAttribute('dir', 'auto');
     b.textContent = seg;
     el.appendChild(b);
   });
@@ -116,9 +141,7 @@ function rowFor(item) {
   sz.setAttribute('dir', 'ltr');
   sz.textContent = fmtSize(item.size);
 
-  const root = item.destination.toLowerCase().startsWith((last.abaar_root || '').toLowerCase())
-    ? last.abaar_root : last.dhabaih_root;
-  const label = root === last.abaar_root && last.abaar_root ? 'آبار' : 'ذبائح';
+  const { root, label } = rootFor(item.destination);
   const dest = pathCell(item.destination, root, label, item.name);
 
   const st = document.createElement('div');
@@ -152,12 +175,18 @@ function rowFor(item) {
 }
 
 function render(state) {
-  last = { dhabaih_root: state.dhabaih_root || '', abaar_root: state.abaar_root || '' };
+  last = {
+    dhabaih_root: state.dhabaih_root || '',
+    abaar_root: state.abaar_root || '',
+    adahi_root: state.adahi_root || '',
+  };
 
   const dhab = document.getElementById('dhab-path');
   const abaar = document.getElementById('abaar-path');
+  const adahi = document.getElementById('adahi-path');
   dhab.textContent = state.dhabaih_root || '';
   abaar.textContent = state.abaar_root || '';
+  adahi.textContent = state.adahi_root || '';
 
   const conn = document.getElementById('conn');
   const connText = document.getElementById('conn-text');

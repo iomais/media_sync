@@ -9,6 +9,8 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
+use chrono::Local;
+
 use sha2::{Digest, Sha256};
 
 use crate::proto::{Begin, BeginOk, EndOk, Target, MAX_CHUNK};
@@ -45,30 +47,37 @@ pub struct Store {
 struct Roots {
     dhabaih: PathBuf,
     abaar: PathBuf,
+    adahi: PathBuf,
 }
 
 impl Store {
-    pub fn new(dhabaih_root: PathBuf, abaar_root: PathBuf) -> Self {
+    pub fn new(dhabaih_root: PathBuf, abaar_root: PathBuf, adahi_root: PathBuf) -> Self {
         Self {
             roots: RwLock::new(Roots {
                 dhabaih: dhabaih_root,
                 abaar: abaar_root,
+                adahi: adahi_root,
             }),
         }
     }
 
+    fn adahi_day_dir(&self) -> PathBuf {
+        self.root(Target::Adahi).join(today_label())
+    }
+
     /// The two roots can be changed while the receiver is running: a file that
     /// arrives afterwards goes to the new folder.
-    pub fn set_roots(&self, dhabaih_root: PathBuf, abaar_root: PathBuf) {
+    pub fn set_roots(&self, dhabaih_root: PathBuf, abaar_root: PathBuf, adahi_root: PathBuf) {
         if let Ok(mut guard) = self.roots.write() {
             guard.dhabaih = dhabaih_root;
             guard.abaar = abaar_root;
+            guard.adahi = adahi_root;
         }
     }
 
-    pub fn roots(&self) -> (PathBuf, PathBuf) {
+    pub fn roots(&self) -> (PathBuf, PathBuf, PathBuf) {
         let guard = self.roots.read().unwrap_or_else(|e| e.into_inner());
-        (guard.dhabaih.clone(), guard.abaar.clone())
+        (guard.dhabaih.clone(), guard.abaar.clone(), guard.adahi.clone())
     }
 
     fn root(&self, target: Target) -> PathBuf {
@@ -76,6 +85,7 @@ impl Store {
         match target {
             Target::Dhabaih => guard.dhabaih.clone(),
             Target::Abaar => guard.abaar.clone(),
+            Target::Adahi => guard.adahi.clone(),
         }
     }
 
@@ -115,6 +125,16 @@ impl Store {
                 } else {
                     Ok(root.join("Media").join(format!("Well No.{}", well)))
                 }
+            }
+            Target::Adahi => {
+                // اسم الدفعة بيتكتب على التليفون وبيجي مع كل ملف.
+                let folder = req
+                    .folder
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|f| !f.is_empty())
+                    .ok_or_else(|| StoreError::Bad("missing folder".to_string()))?;
+                Ok(self.adahi_day_dir().join(safe_name(folder)?))
             }
         }
     }
@@ -243,6 +263,11 @@ impl Store {
 }
 
 /// `DD-MM-YYYY`, exactly. The phone sends the day of the file, not of the send.
+/// تاريخ النهاردة على الكمبيوتر بصيغة DD-MM-YYYY.
+pub fn today_label() -> String {
+    Local::now().format("%d-%m-%Y").to_string()
+}
+
 pub fn valid_day(day: &str) -> bool {
     let b = day.as_bytes();
     if b.len() != 10 {
@@ -430,12 +455,13 @@ mod tests {
             name: "IMG_1.jpg".to_string(),
             size: 10,
             sha256: None,
+            folder: None,
         }
     }
 
     #[test]
     fn abaar_appends_media_once() {
-        let store = Store::new(PathBuf::from("/d"), PathBuf::from("/a/آبار"));
+        let store = Store::new(PathBuf::from("/d"), PathBuf::from("/a/آبار"), PathBuf::from("/ad"));
         let dir = store
             .destination_dir(&begin(Target::Abaar, None, Some(7)))
             .unwrap();
@@ -444,7 +470,7 @@ mod tests {
 
     #[test]
     fn abaar_does_not_repeat_media() {
-        let store = Store::new(PathBuf::from("/d"), PathBuf::from("/a/آبار/Media"));
+        let store = Store::new(PathBuf::from("/d"), PathBuf::from("/a/آبار/Media"), PathBuf::from("/ad"));
         let dir = store
             .destination_dir(&begin(Target::Abaar, None, Some(277)))
             .unwrap();
@@ -453,7 +479,7 @@ mod tests {
 
     #[test]
     fn abaar_matches_media_ignoring_case() {
-        let store = Store::new(PathBuf::from("/d"), PathBuf::from("/a/آبار/media"));
+        let store = Store::new(PathBuf::from("/d"), PathBuf::from("/a/آبار/media"), PathBuf::from("/ad"));
         let dir = store
             .destination_dir(&begin(Target::Abaar, None, Some(3)))
             .unwrap();
@@ -461,8 +487,43 @@ mod tests {
     }
 
     #[test]
+    fn adahi_uses_today_then_the_folder_name() {
+        let dir = std::env::temp_dir().join(format!("adahi-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let store = Store::new(PathBuf::from("/d"), PathBuf::from("/a"), dir.clone());
+        let mut req = begin(Target::Adahi, None, None);
+        req.folder = Some("عيد الأضحى".to_string());
+        let day = dir.join(today_label());
+        assert_eq!(store.destination_dir(&req).unwrap(), day.join("عيد الأضحى"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adahi_uses_the_name_from_the_phone_and_refuses_an_empty_one() {
+        let dir = std::env::temp_dir().join(format!("adahi-name-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let day = dir.join(today_label());
+        fs::create_dir_all(&day).unwrap();
+
+        let store = Store::new(PathBuf::from("/d"), PathBuf::from("/a"), dir.clone());
+        let mut req = begin(Target::Adahi, None, None);
+        req.folder = Some("  عيادة  ".to_string());
+        assert_eq!(store.destination_dir(&req).unwrap(), day.join("عيادة"));
+        // اسم فيه مسار: بيتشال منه المسار.
+        req.folder = Some("..\\..\\خارج".to_string());
+        assert_eq!(store.destination_dir(&req).unwrap(), day.join("خارج"));
+        // من غير اسم: مرفوض، مفيش ترقيم تلقائي.
+        req.folder = None;
+        assert!(store.destination_dir(&req).is_err());
+        req.folder = Some("   ".to_string());
+        assert!(store.destination_dir(&req).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn preview_path_matches_where_the_file_lands() {
-        let store = Store::new(PathBuf::from("/d/ذبائح"), PathBuf::from("/a/آبار/Media"));
+        let store = Store::new(PathBuf::from("/d/ذبائح"), PathBuf::from("/a/آبار/Media"), PathBuf::from("/ad"));
         let abaar = begin(Target::Abaar, None, Some(277));
         assert_eq!(
             store.preview_path(&abaar),
@@ -477,7 +538,7 @@ mod tests {
 
     #[test]
     fn dhabaih_appends_day_once() {
-        let store = Store::new(PathBuf::from("/d/ذبائح"), PathBuf::from("/a"));
+        let store = Store::new(PathBuf::from("/d/ذبائح"), PathBuf::from("/a"), PathBuf::from("/ad"));
         let dir = store
             .destination_dir(&begin(Target::Dhabaih, Some("31-12-2026"), None))
             .unwrap();
@@ -486,7 +547,7 @@ mod tests {
 
     #[test]
     fn dhabaih_does_not_repeat_day() {
-        let store = Store::new(PathBuf::from("/d/ذبائح/31-12-2026"), PathBuf::from("/a"));
+        let store = Store::new(PathBuf::from("/d/ذبائح/31-12-2026"), PathBuf::from("/a"), PathBuf::from("/ad"));
         let dir = store
             .destination_dir(&begin(Target::Dhabaih, Some("31-12-2026"), None))
             .unwrap();

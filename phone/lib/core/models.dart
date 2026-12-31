@@ -2,8 +2,17 @@
 /// عشان تتنقل وتتجرّب لوحدها.
 library;
 
-/// الوضع: ذبائح أو آبار.
-enum SyncMode { dhabaih, abaar }
+/// الوضع: ذبائح أو آبار أو أضاحي.
+enum SyncMode { dhabaih, abaar, adahi }
+
+extension SyncModeWire on SyncMode {
+  /// الاسم اللي بيتبعت للكمبيوتر في البروتوكول.
+  String get wire => switch (this) {
+        SyncMode.dhabaih => 'dhabaih',
+        SyncMode.abaar => 'abaar',
+        SyncMode.adahi => 'adahi',
+      };
+}
 
 /// حالة الملف في القائمة.
 enum ItemState { pending, sending, done, failed }

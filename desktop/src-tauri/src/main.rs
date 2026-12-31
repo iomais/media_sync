@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! The window: picks the two root folders, listens, and shows what arrived.
+//! The window: picks the three root folders, listens, and shows what arrived.
 //! All the real work (routing, resume, verification) lives in the
 //! `media-receiver` crate next door.
 
@@ -18,6 +18,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 struct Settings {
     dhabaih_root: String,
     abaar_root: String,
+    /// مجلد الأضاحي: كل دفعة بتاخد فولدر جوه فولدر تاريخ اليوم.
+    #[serde(default)]
+    adahi_root: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -70,6 +73,7 @@ impl AppState {
             "port": port,
             "dhabaih_root": settings.dhabaih_root,
             "abaar_root": settings.abaar_root,
+            "adahi_root": settings.adahi_root,
             "arrivals": arrivals,
         })
     }
@@ -106,10 +110,10 @@ fn get_state(state: State<AppState>) -> serde_json::Value {
 #[tauri::command]
 async fn pick_root(kind: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let title = if kind == "abaar" {
-            "مجلد الآبار"
-        } else {
-            "مجلد الذبائح"
+        let title = match kind.as_str() {
+            "abaar" => "مجلد الآبار",
+            "adahi" => "مجلد الأضاحي",
+            _ => "مجلد الذبائح",
         };
         rfd::FileDialog::new()
             .set_title(title)
@@ -131,6 +135,8 @@ fn set_root(
         let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
         if kind == "abaar" {
             settings.abaar_root = path;
+        } else if kind == "adahi" {
+            settings.adahi_root = path;
         } else {
             settings.dhabaih_root = path;
         }
@@ -138,6 +144,7 @@ fn set_root(
         state.store.set_roots(
             PathBuf::from(&settings.dhabaih_root),
             PathBuf::from(&settings.abaar_root),
+            PathBuf::from(&settings.adahi_root),
         );
     }
     let snapshot = state.snapshot();
@@ -367,6 +374,7 @@ fn preview_destination(store: &Store, item: &QueueItem) -> String {
         target: item.target,
         day: item.day.clone(),
         well: item.well,
+        folder: item.folder.clone(),
         name: item.name.clone(),
         size: item.size,
         sha256: None,
@@ -464,6 +472,7 @@ fn main() {
             let store = Arc::new(Store::new(
                 PathBuf::from(&settings.dhabaih_root),
                 PathBuf::from(&settings.abaar_root),
+                PathBuf::from(&settings.adahi_root),
             ));
             let (tx, rx) = channel();
             let (port, notice) =
@@ -497,7 +506,13 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, pick_root, set_root, reveal, get_summary, open_summary_folder, close_summary
+            get_state,
+            pick_root,
+            set_root,
+            reveal,
+            get_summary,
+            open_summary_folder,
+            close_summary,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the window");

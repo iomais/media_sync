@@ -4,7 +4,9 @@ import '../core/models.dart';
 import '../core/session.dart';
 import '../core/sync_service.dart';
 import '../theme.dart';
+import '../widgets/sheep_icon.dart';
 import 'abaar_screen.dart';
+import 'adahi_screen.dart';
 import 'dhabaih_screen.dart';
 import 'picker_screen.dart';
 
@@ -14,6 +16,7 @@ class HomeScreen extends StatefulWidget {
     super.key,
     required this.dhabaih,
     required this.abaar,
+    required this.adahi,
     required this.shared,
     required this.sharedCount,
     required this.service,
@@ -21,6 +24,7 @@ class HomeScreen extends StatefulWidget {
 
   final SyncSession dhabaih;
   final SyncSession abaar;
+  final SyncSession adahi;
   final SyncSession shared;
   final ValueNotifier<int> sharedCount;
   final SyncService service;
@@ -49,8 +53,11 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() {});
   }
 
-  SyncSession _sessionFor(SyncMode mode) =>
-      mode == SyncMode.dhabaih ? widget.dhabaih : widget.abaar;
+  SyncSession _sessionFor(SyncMode mode) => switch (mode) {
+        SyncMode.dhabaih => widget.dhabaih,
+        SyncMode.abaar => widget.abaar,
+        SyncMode.adahi => widget.adahi,
+      };
 
   Future<void> _openPicker(SyncSession target) async {
     final picked = await Navigator.of(context).push<List<MediaItem>>(
@@ -76,9 +83,11 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => mode == SyncMode.dhabaih
-            ? DhabaihScreen(session: target, service: widget.service)
-            : AbaarScreen(session: target, service: widget.service),
+        builder: (_) => switch (mode) {
+          SyncMode.dhabaih => DhabaihScreen(session: target, service: widget.service),
+          SyncMode.abaar => AbaarScreen(session: target, service: widget.service),
+          SyncMode.adahi => AdahiScreen(session: target, service: widget.service),
+        },
       ),
     );
     if (mounted) setState(() {});
@@ -115,16 +124,23 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 20),
             _ModeCard(
               label: 'ذبائح',
-              icon: Icons.photo_library_outlined,
+              icon: const Icon(Icons.photo_library_outlined, size: 30, color: AppColors.green),
               count: widget.dhabaih.count,
               onTap: () => _openMode(SyncMode.dhabaih),
             ),
             const SizedBox(height: 16),
             _ModeCard(
               label: 'آبار',
-              icon: Icons.water_drop_outlined,
+              icon: const Icon(Icons.water_drop_outlined, size: 30, color: AppColors.green),
               count: widget.abaar.count,
               onTap: () => _openMode(SyncMode.abaar),
+            ),
+            const SizedBox(height: 16),
+            _ModeCard(
+              label: 'أضاحي',
+              icon: const SheepIcon(size: 38),
+              count: widget.adahi.count,
+              onTap: () => _openMode(SyncMode.adahi),
             ),
           ],
         ),
@@ -207,7 +223,7 @@ class _ModeCard extends StatelessWidget {
   });
 
   final String label;
-  final IconData icon;
+  final Widget icon;
   final int count;
   final VoidCallback onTap;
 
@@ -235,7 +251,7 @@ class _ModeCard extends StatelessWidget {
                   color: AppColors.mintBg,
                   borderRadius: BorderRadius.circular(17),
                 ),
-                child: Icon(icon, size: 30, color: AppColors.green),
+                child: Center(child: icon),
               ),
               const SizedBox(width: 18),
               Expanded(

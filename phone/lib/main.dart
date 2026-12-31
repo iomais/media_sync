@@ -23,6 +23,7 @@ class _MediaSenderAppState extends State<MediaSenderApp> {
   /// قائمة ذبائح وقائمة آبار منفصلتين، كل واحدة بحالة «تم النقل» بتاعتها.
   final SyncSession _dhabaih = SyncSession();
   final SyncSession _abaar = SyncSession();
+  final SyncSession _adahi = SyncSession();
 
   /// الملفات الجاية من المشاركة، لحد ما يختار ذبائح أو آبار.
   final SyncSession _shared = SyncSession();
@@ -88,6 +89,7 @@ class _MediaSenderAppState extends State<MediaSenderApp> {
       home: HomeScreen(
         dhabaih: _dhabaih,
         abaar: _abaar,
+        adahi: _adahi,
         shared: _shared,
         sharedCount: _sharedCount,
         service: _service,
