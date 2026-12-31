@@ -88,7 +88,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final connected = widget.service.isConnected;
     return Scaffold(
-      appBar: AppBar(title: const Text('نقل الوسائط')),
+      appBar: AppBar(title: const Text('مزامنة أمة واحدة')),
       body: Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
         child: Column(

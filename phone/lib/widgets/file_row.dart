@@ -5,9 +5,12 @@ import '../theme.dart';
 
 /// صف ملف في القائمة: الاسم والحجم والحالة.
 class FileRow extends StatelessWidget {
-  const FileRow({super.key, required this.item});
+  const FileRow({super.key, required this.item, this.selected});
 
   final MediaItem item;
+
+  /// وقت وضع التحديد في القائمة: علامة صح على الملف المختار.
+  final bool? selected;
 
   @override
   Widget build(BuildContext context) {
@@ -15,6 +18,24 @@ class FileRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
       child: Row(
         children: [
+          if (selected != null) ...[
+            Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: selected! ? AppColors.green : Colors.white,
+                border: Border.all(
+                  color: selected! ? AppColors.green : AppColors.line2,
+                  width: 1.6,
+                ),
+                shape: BoxShape.circle,
+              ),
+              child: selected!
+                  ? const Icon(Icons.check_rounded, size: 15, color: Colors.white)
+                  : null,
+            ),
+            const SizedBox(width: 10),
+          ],
           Container(
             width: 46,
             height: 46,

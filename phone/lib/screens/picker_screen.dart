@@ -6,7 +6,9 @@ import 'package:photo_manager/photo_manager.dart';
 import '../core/models.dart';
 import '../theme.dart';
 
-/// اختيار الملفات من الجاليري: صور وفيديو، تحديد متعدد، ومعرض ألبومات فوق الشبكة.
+/// اختيار الملفات من الجاليري: صور وفيديو، تحديد متعدد، ومعرض ألبومات فوق
+/// الشبكة. جوه الألبوم الملفات مجموعات باليوم، وفيه فلتر يوم، وزرار «تحديد
+/// الكل» للألبوم وزرار «تحديد اليوم» لكل مجموعة.
 class PickerScreen extends StatefulWidget {
   const PickerScreen({super.key});
 
@@ -26,6 +28,9 @@ class _PickerScreenState extends State<PickerScreen> {
   bool _loading = true;
   bool _denied = false;
   bool _busy = false;
+
+  /// اليوم المختار في الفلتر، أو null لكل الأيام.
+  DateTime? _dayFilter;
 
   @override
   void initState() {
@@ -68,6 +73,8 @@ class _PickerScreenState extends State<PickerScreen> {
     setState(() {
       _album = album;
       _assets.clear();
+      _selected.clear();
+      _dayFilter = null;
       _page = 0;
       _hasMore = true;
       _loading = true;
@@ -94,6 +101,50 @@ class _PickerScreenState extends State<PickerScreen> {
     }
   }
 
+  /// بتحمّل باقي صفحات الألبوم (بيانات بس، الصور المصغّرة بتتحمّل لما تظهر).
+  Future<void> _loadAll() async {
+    final album = _album;
+    if (album == null) return;
+    while (_hasMore) {
+      final items = await album.getAssetListPaged(page: _page, size: 300);
+      if (items.isEmpty) {
+        _hasMore = false;
+        break;
+      }
+      _page++;
+      _assets.addAll(items);
+    }
+    if (mounted) setState(() {});
+  }
+
+  static DateTime _dayKey(DateTime date) => DateTime(date.year, date.month, date.day);
+
+  static String dayLabel(DateTime day) {
+    final now = DateTime.now();
+    final today = _dayKey(now);
+    final value = _dayKey(day);
+    if (value == today) return 'النهارده';
+    if (value == today.subtract(const Duration(days: 1))) return 'امبارح';
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(value.day)}-${two(value.month)}-${value.year}';
+  }
+
+  /// الأيام الموجودة في الألبوم، الأحدث الأول.
+  List<DateTime> get _days {
+    final seen = <DateTime>{};
+    for (final asset in _assets) {
+      seen.add(_dayKey(asset.createDateTime));
+    }
+    final list = seen.toList()..sort((a, b) => b.compareTo(a));
+    return list;
+  }
+
+  List<AssetEntity> get _visible {
+    final day = _dayFilter;
+    if (day == null) return _assets;
+    return _assets.where((a) => _dayKey(a.createDateTime) == day).toList();
+  }
+
   void _toggle(AssetEntity asset) {
     setState(() {
       if (_selected.contains(asset.id)) {
@@ -101,6 +152,39 @@ class _PickerScreenState extends State<PickerScreen> {
       } else {
         _selected.add(asset.id);
       }
+    });
+  }
+
+  bool get _allSelected =>
+      _assets.isNotEmpty && _assets.every((a) => _selected.contains(a.id));
+
+  /// «تحديد الكل»: بتحمّل كل الألبوم الأول، وبعدين بتحدد كل ملفاته.
+  Future<void> _toggleAll() async {
+    if (_busy) return;
+    if (_allSelected) {
+      setState(_selected.clear);
+      return;
+    }
+    setState(() => _busy = true);
+    await _loadAll();
+    if (!mounted) return;
+    setState(() {
+      _selected.addAll(_assets.map((a) => a.id));
+      _busy = false;
+    });
+  }
+
+  /// «تحديد اليوم»: كل ملفات يوم واحد.
+  Future<void> _selectDay(DateTime day) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    await _loadAll();
+    if (!mounted) return;
+    setState(() {
+      for (final asset in _assets) {
+        if (_dayKey(asset.createDateTime) == day) _selected.add(asset.id);
+      }
+      _busy = false;
     });
   }
 
@@ -137,9 +221,10 @@ class _PickerScreenState extends State<PickerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final empty = _loading && _assets.isEmpty;
     return Scaffold(
       appBar: AppBar(title: const Text('الملفات')),
-      body: _loading && _assets.isEmpty
+      body: empty
           ? const SizedBox.shrink()
           : _denied
               ? Center(
@@ -160,54 +245,43 @@ class _PickerScreenState extends State<PickerScreen> {
                         itemBuilder: (context, index) {
                           final album = _albums[index];
                           final active = album.id == _album?.id;
-                          return GestureDetector(
+                          return _Chip(
+                            label: _albumLabel(album),
+                            active: active,
                             onTap: () => _selectAlbum(album),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: active ? AppColors.mintBg : Colors.white,
-                                border: Border.all(
-                                  color: active ? AppColors.green : AppColors.line,
-                                ),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                _albumLabel(album),
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: active ? AppColors.green : AppColors.muted,
-                                ),
-                              ),
-                            ),
                           );
                         },
                       ),
                     ),
-                    Expanded(
-                      child: GridView.builder(
-                        controller: _scroll,
-                        padding: const EdgeInsets.all(10),
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
-                          mainAxisSpacing: 6,
-                          crossAxisSpacing: 6,
+                    if (_days.length > 1)
+                      SizedBox(
+                        height: 44,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+                          itemCount: _days.length + 1,
+                          separatorBuilder: (_, __) => const SizedBox(width: 8),
+                          itemBuilder: (context, index) {
+                            if (index == 0) {
+                              return _Chip(
+                                label: 'كل الأيام',
+                                active: _dayFilter == null,
+                                onTap: () => setState(() => _dayFilter = null),
+                              );
+                            }
+                            final day = _days[index - 1];
+                            return _Chip(
+                              label: dayLabel(day),
+                              active: _dayFilter == day,
+                              onTap: () => setState(() => _dayFilter = day),
+                            );
+                          },
                         ),
-                        itemCount: _assets.length,
-                        itemBuilder: (context, index) {
-                          final asset = _assets[index];
-                          return _Tile(
-                            asset: asset,
-                            selected: _selected.contains(asset.id),
-                            onTap: () => _toggle(asset),
-                          );
-                        },
                       ),
-                    ),
+                    Expanded(child: _grid()),
                   ],
                 ),
-      bottomNavigationBar: _loading && _assets.isEmpty
+      bottomNavigationBar: empty || _denied
           ? null
           : Container(
               height: 86,
@@ -221,6 +295,28 @@ class _PickerScreenState extends State<PickerScreen> {
                   Expanded(
                     child: SizedBox(
                       height: 52,
+                      child: OutlinedButton(
+                        onPressed: _busy || _assets.isEmpty ? null : _toggleAll,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.green,
+                          side: const BorderSide(color: AppColors.line2, width: 1.5),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          textStyle: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        child: Text(_allSelected ? 'إلغاء التحديد' : 'تحديد الكل'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: SizedBox(
+                      height: 52,
                       child: FilledButton(
                         onPressed: _selected.isEmpty || _busy ? null : _confirm,
                         child: Text('تم (${_selected.length})'),
@@ -230,6 +326,137 @@ class _PickerScreenState extends State<PickerScreen> {
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _grid() {
+    final items = _visible;
+    // سطور: عنوان يوم، وبعده صفوف من ٣ ملفات.
+    final rows = <_Entry>[];
+    DateTime? current;
+    var buffer = <AssetEntity>[];
+    void flush() {
+      if (buffer.isEmpty) return;
+      rows.add(_Entry.assets(buffer));
+      buffer = <AssetEntity>[];
+    }
+
+    for (final asset in items) {
+      final day = _dayKey(asset.createDateTime);
+      if (current == null || day != current) {
+        flush();
+        current = day;
+        rows.add(_Entry.day(day));
+      }
+      buffer.add(asset);
+    }
+    flush();
+
+    return ListView.builder(
+      controller: _scroll,
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+      itemCount: rows.length,
+      itemBuilder: (context, index) {
+        final entry = rows[index];
+        final day = entry.day;
+        if (day != null) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(2, 10, 2, 6),
+            child: Row(
+              children: [
+                Text(
+                  dayLabel(day),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.muted,
+                  ),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: _busy ? null : () => _selectDay(day),
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.green,
+                    minimumSize: const Size(0, 32),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    textStyle: const TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  child: const Text('تحديد اليوم'),
+                ),
+              ],
+            ),
+          );
+        }
+        final group = entry.assets!;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            children: [
+              for (var i = 0; i < 3; i++)
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(left: i == 2 ? 0 : 6),
+                    child: i < group.length
+                        ? AspectRatio(
+                            aspectRatio: 1,
+                            child: _Tile(
+                              asset: group[i],
+                              selected: _selected.contains(group[i].id),
+                              onTap: () => _toggle(group[i]),
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// سطر في الشبكة: عنوان يوم أو صف ملفات.
+class _Entry {
+  _Entry.day(DateTime this.day) : assets = null;
+  _Entry.assets(List<AssetEntity> this.assets) : day = null;
+
+  final DateTime? day;
+  final List<AssetEntity>? assets;
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip({required this.label, required this.active, required this.onTap});
+
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? AppColors.mintBg : Colors.white,
+          border: Border.all(color: active ? AppColors.green : AppColors.line),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+            color: active ? AppColors.green : AppColors.muted,
+          ),
+        ),
+      ),
     );
   }
 }

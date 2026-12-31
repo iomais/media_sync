@@ -93,7 +93,13 @@ impl Store {
                 if !valid_day(day) {
                     return Err(StoreError::Bad("invalid day".to_string()));
                 }
-                Ok(self.root(Target::Dhabaih).join(day))
+                let root = self.root(Target::Dhabaih);
+                // لو المستخدم ظبّط الوجهة على مجلد اليوم نفسه، ما نكرّرهوش.
+                if last_component_is(&root, day) {
+                    Ok(root)
+                } else {
+                    Ok(root.join(day))
+                }
             }
             Target::Abaar => {
                 let well = req
@@ -102,10 +108,13 @@ impl Store {
                 if well == 0 || well > 999_999 {
                     return Err(StoreError::Bad("invalid well".to_string()));
                 }
-                Ok(self
-                    .root(Target::Abaar)
-                    .join("Media")
-                    .join(format!("Well No.{}", well)))
+                let root = self.root(Target::Abaar);
+                // لو المستخدم ظبّط الوجهة على …\Media، ما نزوّدش «Media» تانية.
+                if last_component_is(&root, "Media") {
+                    Ok(root.join(format!("Well No.{}", well)))
+                } else {
+                    Ok(root.join("Media").join(format!("Well No.{}", well)))
+                }
             }
         }
     }
@@ -386,4 +395,81 @@ fn unique_path(dir: &Path, name: &str) -> PathBuf {
         }
     }
     candidate
+}
+
+/// هل آخر جزء في المسار هو `name` (من غير حساسية لحالة الحروف)؟
+///
+/// بيحمي من تكرار جزء المجلد لما المستخدم يظبّط الوجهة على المجلد نفسه:
+/// `…\آبار\Media` مكانش المفروض يبقى `…\آبار\Media\Media\Well No.1`.
+fn last_component_is(path: &Path, name: &str) -> bool {
+    path.components()
+        .next_back()
+        .and_then(|c| match c {
+            std::path::Component::Normal(os) => os.to_str(),
+            _ => None,
+        })
+        .map(|last| last.eq_ignore_ascii_case(name))
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn begin(target: Target, day: Option<&str>, well: Option<u32>) -> Begin {
+        Begin {
+            transfer_id: "t1".to_string(),
+            target,
+            day: day.map(|d| d.to_string()),
+            well,
+            name: "IMG_1.jpg".to_string(),
+            size: 10,
+            sha256: None,
+        }
+    }
+
+    #[test]
+    fn abaar_appends_media_once() {
+        let store = Store::new(PathBuf::from("/d"), PathBuf::from("/a/آبار"));
+        let dir = store
+            .destination_dir(&begin(Target::Abaar, None, Some(7)))
+            .unwrap();
+        assert!(dir.ends_with(Path::new("Media").join("Well No.7")), "{dir:?}");
+    }
+
+    #[test]
+    fn abaar_does_not_repeat_media() {
+        let store = Store::new(PathBuf::from("/d"), PathBuf::from("/a/آبار/Media"));
+        let dir = store
+            .destination_dir(&begin(Target::Abaar, None, Some(277)))
+            .unwrap();
+        assert_eq!(dir, Path::new("/a/آبار/Media").join("Well No.277"));
+    }
+
+    #[test]
+    fn abaar_matches_media_ignoring_case() {
+        let store = Store::new(PathBuf::from("/d"), PathBuf::from("/a/آبار/media"));
+        let dir = store
+            .destination_dir(&begin(Target::Abaar, None, Some(3)))
+            .unwrap();
+        assert_eq!(dir, Path::new("/a/آبار/media").join("Well No.3"));
+    }
+
+    #[test]
+    fn dhabaih_appends_day_once() {
+        let store = Store::new(PathBuf::from("/d/ذبائح"), PathBuf::from("/a"));
+        let dir = store
+            .destination_dir(&begin(Target::Dhabaih, Some("31-12-2026"), None))
+            .unwrap();
+        assert_eq!(dir, Path::new("/d/ذبائح/31-12-2026"));
+    }
+
+    #[test]
+    fn dhabaih_does_not_repeat_day() {
+        let store = Store::new(PathBuf::from("/d/ذبائح/31-12-2026"), PathBuf::from("/a"));
+        let dir = store
+            .destination_dir(&begin(Target::Dhabaih, Some("31-12-2026"), None))
+            .unwrap();
+        assert_eq!(dir, Path::new("/d/ذبائح/31-12-2026"));
+    }
 }

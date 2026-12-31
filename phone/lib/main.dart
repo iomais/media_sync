@@ -69,7 +69,7 @@ class _MediaSenderAppState extends State<MediaSenderApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: _navigatorKey,
-      title: 'نقل الوسائط',
+      title: 'مزامنة أمة واحدة',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       locale: const Locale('ar'),

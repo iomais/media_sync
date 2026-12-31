@@ -99,6 +99,15 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// صوت قصير لما النقل يخلص.
+  static Future<void> chime() async {
+    try {
+      await _screen.invokeMethod<void>('chime');
+    } catch (_) {
+      // مش متاحة على المنصة دي.
+    }
+  }
+
   Future<void> _keepScreenOn(bool on) async {
     try {
       await _screen.invokeMethod<void>('keepOn', on);

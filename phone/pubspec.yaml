@@ -1,7 +1,7 @@
 name: media_sender
-description: نقل الوسائط - إرسال الصور والفيديوهات من التليفون للكمبيوتر
+description: مزامنة أمة واحدة - إرسال الصور والفيديوهات من التليفون للكمبيوتر
 publish_to: 'none'
-version: 1.0.1+2
+version: 1.1.0+3
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

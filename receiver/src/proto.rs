@@ -38,7 +38,8 @@ pub mod kind {
 pub enum Target {
     /// ذبائح: `<root>/DD-MM-YYYY/`
     Dhabaih,
-    /// آبار: `<root>/Media/Well No.<n>/`
+    /// آبار: `<root>/Media/Well No.<n>/` — ولو الجذر نفسه منتهي بـ Media،
+    /// المجلد بيبقى `<root>/Well No.<n>/` من غير تكرار.
     Abaar,
 }
 

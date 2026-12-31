@@ -1,5 +1,6 @@
 package com.iomais.media_sender
 
+import android.media.RingtoneManager
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -18,9 +19,21 @@ class MainActivity : FlutterActivity() {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
                     result.success(null)
+                } else if (call.method == "chime") {
+                    playChime()
+                    result.success(null)
                 } else {
                     result.notImplemented()
                 }
             }
+    }
+
+    /// صوت قصير لما النقل يخلص.
+    private fun playChime() {
+        try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            RingtoneManager.getRingtone(applicationContext, uri)?.play()
+        } catch (_: Exception) {
+        }
     }
 }

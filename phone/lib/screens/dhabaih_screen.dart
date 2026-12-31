@@ -6,6 +6,7 @@ import '../core/sync_service.dart';
 import '../theme.dart';
 import '../widgets/file_actions.dart';
 import '../widgets/file_row.dart';
+import '../widgets/transfer_done.dart';
 import 'picker_screen.dart';
 
 /// وضع ذبائح: الملفات بتنزل في مجلد يوم كل ملف.
@@ -20,6 +21,10 @@ class DhabaihScreen extends StatefulWidget {
 }
 
 class _DhabaihScreenState extends State<DhabaihScreen> {
+  /// وضع التحديد: بيشيل ملف أو أكتر من القائمة قبل الإرسال.
+  bool _selecting = false;
+  final Set<String> _picked = <String>{};
+
   @override
   void initState() {
     super.initState();
@@ -52,14 +57,40 @@ class _DhabaihScreenState extends State<DhabaihScreen> {
     if (mounted && error != null) showNotice(context, error);
   }
 
+  void _toggleSelecting() {
+    setState(() {
+      _selecting = !_selecting;
+      _picked.clear();
+    });
+  }
+
+  void _togglePick(MediaItem item) {
+    setState(() {
+      if (!_picked.remove(item.path)) _picked.add(item.path);
+    });
+  }
+
+  void _removePicked() {
+    final picked = widget.session.items.where((i) => _picked.contains(i.path)).toList();
+    for (final item in picked) {
+      widget.session.remove(item);
+    }
+    setState(() {
+      _picked.clear();
+      _selecting = false;
+    });
+  }
+
   void _showError() {
     final error = widget.service.lastError;
     if (mounted && error != null) showNotice(context, error);
   }
 
   Future<void> _send() async {
+    final before = widget.session.doneCount;
     await widget.service.send(session: widget.session, mode: SyncMode.dhabaih);
     _showError();
+    _announceMoved(before);
   }
 
   /// الأيام اللي هتتعمل، لو الملفات كلها في يوم واحد بنعرضه.
@@ -72,6 +103,61 @@ class _DhabaihScreenState extends State<DhabaihScreen> {
     if (days.length == 1) return days.first;
     final first = days.first;
     return '$first و${days.length - 1} أيام أخرى';
+  }
+
+  /// نافذة صغيرة بعد ما النقل يخلص، بعدد الملفات اللي اتنقلت في الجولة دي.
+  void _announceMoved(int before) {
+    final moved = widget.session.doneCount - before;
+    if (!mounted || moved <= 0) return;
+    showTransferDone(context, moved);
+  }
+
+  Widget _selectionBar() {
+    return Container(
+      height: 86,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: AppColors.line)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: SizedBox(
+              height: 52,
+              child: OutlinedButton(
+                onPressed: _toggleSelecting,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.muted,
+                  side: const BorderSide(color: AppColors.line2, width: 1.5),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  textStyle: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                child: const Text('إلغاء'),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 2,
+            child: SizedBox(
+              height: 52,
+              child: FilledButton(
+                onPressed: _picked.isEmpty ? null : _removePicked,
+                style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+                child: Text('شيل المحدد (${_picked.length})'),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -87,6 +173,12 @@ class _DhabaihScreenState extends State<DhabaihScreen> {
             icon: const Icon(Icons.add_rounded),
             color: AppColors.green,
           ),
+          if (!sending && !widget.session.isEmpty)
+            IconButton(
+              onPressed: _toggleSelecting,
+              icon: Icon(_selecting ? Icons.close_rounded : Icons.checklist_rounded),
+              color: _selecting ? AppColors.muted : AppColors.green,
+            ),
           const SizedBox(width: 6),
         ],
       ),
@@ -163,8 +255,13 @@ class _DhabaihScreenState extends State<DhabaihScreen> {
                     return InkWell(
                       onTap: sending
                           ? null
-                          : () => showFileActions(context, widget.session, item),
-                      child: FileRow(item: item),
+                          : _selecting
+                              ? () => _togglePick(item)
+                              : () => showFileActions(context, widget.session, item),
+                      child: FileRow(
+                        item: item,
+                        selected: _selecting ? _picked.contains(item.path) : null,
+                      ),
                     );
                   },
                 ),
@@ -173,7 +270,7 @@ class _DhabaihScreenState extends State<DhabaihScreen> {
           ],
         ),
       ),
-      bottomNavigationBar: Container(
+      bottomNavigationBar: _selecting ? _selectionBar() : Container(
         height: 86,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         decoration: const BoxDecoration(
