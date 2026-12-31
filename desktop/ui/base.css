@@ -49,5 +49,6 @@ body{font-family:'Cairo','Segoe UI',sans-serif;color:var(--ink);background:var(-
 .st.ok{color:var(--green)}
 .st.run{color:var(--warn)}
 .st.fail{color:var(--danger)}
+.st.wait{color:var(--hint)}
 .mini{width:52px;height:4px;border-radius:2px;background:#e9efec;overflow:hidden;flex:none;display:flex}
 .mini>i{display:block;height:100%;background:var(--run)}

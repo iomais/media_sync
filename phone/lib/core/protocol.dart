@@ -31,6 +31,8 @@ const int _kChunkOk = 0x83;
 const int _kEnd = 0x04;
 const int _kEndOk = 0x84;
 const int _kError = 0x85;
+const int _kQueue = 0x06;
+const int _kBatchEnd = 0x07;
 
 class SyncError implements Exception {
   SyncError(this.code, this.message);
@@ -102,6 +104,17 @@ class TransferClient {
     await _socket?.close();
     _socket = null;
     _iterator = null;
+  }
+
+  /// إبلاغ الكمبيوتر بقائمة الدفعة قبل ما نبدأ، عشان كل الملفات تظهر في
+  /// قائمته من الأول («في الانتظار») مش واحد واحد.
+  Future<void> sendQueue(List<Map<String, dynamic>> items) async {
+    await _writeJson(_kQueue, {'items': items});
+  }
+
+  /// الدفعة خلصت: الكمبيوتر بيعرض الملخّص بعدها مرة واحدة.
+  Future<void> sendBatchEnd() async {
+    await _writeFrame(_kBatchEnd, const <int>[]);
   }
 
   /// إرسال ملف واحد. [onProgress] بتتنادى من 0 لـ 1.

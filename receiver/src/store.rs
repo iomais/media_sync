@@ -119,6 +119,11 @@ impl Store {
         }
     }
 
+    /// المسار المتوقّع لملف قبل ما يبدأ نقله — للعرض في القائمة من الأول.
+    pub fn preview_path(&self, req: &Begin) -> Option<PathBuf> {
+        self.destination_dir(req).ok().map(|dir| dir.join(&req.name))
+    }
+
     fn partial_dir(&self, target: Target) -> PathBuf {
         self.root(target).join(".partial")
     }
@@ -453,6 +458,21 @@ mod tests {
             .destination_dir(&begin(Target::Abaar, None, Some(3)))
             .unwrap();
         assert_eq!(dir, Path::new("/a/آبار/media").join("Well No.3"));
+    }
+
+    #[test]
+    fn preview_path_matches_where_the_file_lands() {
+        let store = Store::new(PathBuf::from("/d/ذبائح"), PathBuf::from("/a/آبار/Media"));
+        let abaar = begin(Target::Abaar, None, Some(277));
+        assert_eq!(
+            store.preview_path(&abaar),
+            Some(Path::new("/a/آبار/Media").join("Well No.277").join("IMG_1.jpg"))
+        );
+        let dhabaih = begin(Target::Dhabaih, Some("31-12-2026"), None);
+        assert_eq!(
+            store.preview_path(&dhabaih),
+            Some(Path::new("/d/ذبائح/31-12-2026/IMG_1.jpg").to_path_buf())
+        );
     }
 
     #[test]

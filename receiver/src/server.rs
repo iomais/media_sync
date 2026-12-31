@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::proto::{self, kind, Begin, ChunkOk, Hello, HelloOk};
+use crate::proto::{self, kind, Begin, ChunkOk, Hello, HelloOk, Queue, QueueItem};
 use crate::store::{Store, StoreError};
 
 /// Everything the window needs to show.
@@ -46,6 +46,12 @@ pub enum Event {
         name: String,
         message: String,
     },
+    /// التليفون بلّغ بقائمة الدفعة قبل ما يبدأ النقل.
+    Queued {
+        items: Vec<QueueItem>,
+    },
+    /// الدفعة خلصت: وقت ما نعرض الملخّص.
+    BatchEnd,
 }
 
 pub struct Handle {
@@ -231,6 +237,14 @@ fn handle_conn(
                         store_error(&mut stream, "end", &e)?;
                     }
                 }
+            }
+            kind::QUEUE => {
+                if let Ok(queue) = proto::from_json::<Queue>(&body) {
+                    let _ = events.send(Event::Queued { items: queue.items });
+                }
+            }
+            kind::BATCH_END => {
+                let _ = events.send(Event::BatchEnd);
             }
             kind::PING => proto::write_frame(&mut stream, kind::PONG, &[])?,
             _ => {

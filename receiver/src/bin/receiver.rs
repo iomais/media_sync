@@ -43,6 +43,8 @@ fn main() {
                 println!("done {} {} bytes {} already={}", name, size, path, already_done)
             }
             Event::Failed { name, message } => eprintln!("failed {} {}", name, message),
+            Event::Queued { items } => println!("queue {}", items.len()),
+            Event::BatchEnd => println!("batch end"),
         }
     }
 }

@@ -30,6 +30,10 @@ pub mod kind {
     pub const ERROR: u8 = 0x85;
     pub const PING: u8 = 0x05;
     pub const PONG: u8 = 0x86;
+    /// قائمة الدفعة: الملفات اللي التليفون هيرسلها، بترتيبها.
+    pub const QUEUE: u8 = 0x06;
+    /// الدفعة خلصت (نجحت أو فشلت) — من غير أي رد.
+    pub const BATCH_END: u8 = 0x07;
 }
 
 /// Which of the two modes a file belongs to.
@@ -72,6 +76,25 @@ pub struct Begin {
     pub size: u64,
     #[serde(default)]
     pub sha256: Option<String>,
+}
+
+/// الملفات اللي جاية في الدفعة، بترتيب الإرسال.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Queue {
+    pub items: Vec<QueueItem>,
+}
+
+/// ملف واحد في الدفعة، قبل ما يبدأ نقله.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueueItem {
+    pub transfer_id: String,
+    pub name: String,
+    pub size: u64,
+    pub target: Target,
+    #[serde(default)]
+    pub day: Option<String>,
+    #[serde(default)]
+    pub well: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

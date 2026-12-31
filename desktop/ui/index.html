@@ -129,6 +129,9 @@ function rowFor(item) {
   } else if (item.state === 'fail') {
     st.className = 'st fail';
     st.textContent = 'لم يتم النقل';
+  } else if (item.state === 'wait') {
+    st.className = 'st wait';
+    st.textContent = 'في الانتظار';
   } else {
     st.className = 'st run';
     st.appendChild(document.createTextNode('جارٍ النقل'));
