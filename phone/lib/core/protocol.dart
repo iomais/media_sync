@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -133,6 +134,7 @@ class TransferClient {
     required SyncMode mode,
     int? well,
     String? folder,
+    String? day,
     void Function(double progress)? onProgress,
   }) async {
     final file = File(item.path);
@@ -141,7 +143,8 @@ class TransferClient {
       throw SyncError('file', 'الملف فارغ');
     }
 
-    final digest = await _sha256OfFile(file);
+    // البصمة بتتحسب مرة واحدة وبتتخزن، ومحاولة تانية بتستخدمها زي ما هي.
+    final digest = item.sha256 ?? await _sha256OfFile(file);
     item.sha256 = digest;
     final request = <String, dynamic>{
       'transfer_id': await transferIdFor(file, size),
@@ -157,6 +160,8 @@ class TransferClient {
         request['well'] = well;
       case SyncMode.adahi:
         request['folder'] = folder;
+        // يوم الدفعة بيتحدد مرة واحدة وقت الإرسال، مش لكل ملف.
+        if (day != null) request['day'] = day;
     }
 
     await _writeJson(_kBegin, request);
@@ -306,14 +311,17 @@ class TransferClient {
     return digest.toString().substring(0, 16);
   }
 
-  static Future<String> _sha256OfFile(File file) async {
-    final collector = _DigestCollector();
-    final input = sha256.startChunkedConversion(collector);
-    await for (final chunk in file.openRead()) {
-      input.add(chunk);
-    }
-    input.close();
-    return collector.value.toString();
+  /// البصمة بتتحسب في خيط تاني عشان الشاشة ماتتلخبطش في الفيديوهات الكبيرة.
+  static Future<String> _sha256OfFile(File file) {
+    return Isolate.run(() async {
+      final collector = _DigestCollector();
+      final input = sha256.startChunkedConversion(collector);
+      await for (final chunk in file.openRead()) {
+        input.add(chunk);
+      }
+      input.close();
+      return collector.value.toString();
+    });
   }
 }
 

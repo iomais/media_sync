@@ -150,6 +150,7 @@ class SyncService extends ChangeNotifier {
     required SyncMode mode,
     int? well,
     String? folder,
+    String? day,
   }) async {
     final items = <Map<String, dynamic>>[];
     for (final item in session.items) {
@@ -166,7 +167,7 @@ class SyncService extends ChangeNotifier {
         'name': item.name,
         'size': size,
         'target': mode.wire,
-        'day': mode == SyncMode.dhabaih ? item.dayLabel : null,
+        'day': mode == SyncMode.dhabaih ? item.dayLabel : (mode == SyncMode.adahi ? day : null),
         'well': mode == SyncMode.abaar ? well : null,
         'folder': mode == SyncMode.adahi ? folder : null,
       });
@@ -234,7 +235,13 @@ class SyncService extends ChangeNotifier {
     await _keepScreenOn(true);
 
     try {
-      await _announceQueue(session, mode: mode, well: well, folder: folder);
+      // أضاحي: يوم الدفعة بيتحدد مرة واحدة، فدفعة واحدة ماتتقسمش على يومين.
+      String? batchDay;
+      if (mode == SyncMode.adahi) {
+        batchDay = _pcDay ?? _ownDayLabel();
+      }
+
+      await _announceQueue(session, mode: mode, well: well, folder: folder, day: batchDay);
 
       for (final item in session.items) {
         if (_cancelled) break;
@@ -260,6 +267,7 @@ class SyncService extends ChangeNotifier {
               mode: mode,
               well: well,
               folder: folder,
+              day: batchDay,
               onProgress: (value) {
                 item.progress = value;
                 session.touch();
@@ -306,6 +314,13 @@ class SyncService extends ChangeNotifier {
       // بعد ما الحالة تتحدّث: إبلاغ الكمبيوتر إن الدفعة خلصت (مش مستنيينه).
       unawaited(_announceBatchEnd());
     }
+  }
+
+  /// تاريخ النهاردة على التليفون، لو الكمبيوتر لسه ماعرفناش تاريخه.
+  static String _ownDayLabel() {
+    final now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(now.day)}-${two(now.month)}-${now.year}';
   }
 
   /// تاريخ الملف من اسمه (IMG_20261230_101500.jpg) — للملفات اللي جاية من

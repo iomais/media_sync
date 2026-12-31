@@ -61,9 +61,6 @@ impl Store {
         }
     }
 
-    fn adahi_day_dir(&self) -> PathBuf {
-        self.root(Target::Adahi).join(today_label())
-    }
 
     /// The two roots can be changed while the receiver is running: a file that
     /// arrives afterwards goes to the new folder.
@@ -134,7 +131,13 @@ impl Store {
                     .map(str::trim)
                     .filter(|f| !f.is_empty())
                     .ok_or_else(|| StoreError::Bad("missing folder".to_string()))?;
-                Ok(self.adahi_day_dir().join(safe_name(folder)?))
+                // يوم الدفعة بيحدده التليفون مرة واحدة، فدفعة واحدة ماينفعش
+                // تتقسم على يومين لو النقل عدّى نص الليل.
+                let day = match req.day.as_deref() {
+                    Some(d) if valid_day(d) => d.to_string(),
+                    _ => today_label(),
+                };
+                Ok(self.root(Target::Adahi).join(day).join(safe_name(folder)?))
             }
         }
     }
@@ -484,6 +487,23 @@ mod tests {
             .destination_dir(&begin(Target::Abaar, None, Some(3)))
             .unwrap();
         assert_eq!(dir, Path::new("/a/آبار/media").join("Well No.3"));
+    }
+
+    #[test]
+    fn adahi_uses_the_day_the_phone_pinned() {
+        let store = Store::new(PathBuf::from("/d"), PathBuf::from("/a"), PathBuf::from("/ad"));
+        let mut req = begin(Target::Adahi, Some("31-12-2026"), None);
+        req.folder = Some("عيادة".to_string());
+        assert_eq!(
+            store.destination_dir(&req).unwrap(),
+            Path::new("/ad/31-12-2026/عيادة")
+        );
+        // من غير يوم من التليفون: يوم الكمبيوتر.
+        req.day = None;
+        assert_eq!(
+            store.destination_dir(&req).unwrap(),
+            Path::new("/ad").join(today_label()).join("عيادة")
+        );
     }
 
     #[test]

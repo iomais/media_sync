@@ -109,6 +109,9 @@ fn handle_conn(
     peer: String,
 ) -> io::Result<()> {
     stream.set_nodelay(true)?;
+    // لو الشبكة قطعت فجأة، الخيط مايفضلش مستني للأبد. التليفون بيقفل الاتصال
+    // لوحده بين الملفات، والمهلة طويلة عشان بصمة الفيديو الكبير.
+    stream.set_read_timeout(Some(Duration::from_secs(600)))?;
 
     let (k, body) = proto::read_frame(&mut stream)?;
     if k != kind::HELLO {
@@ -143,6 +146,19 @@ fn handle_conn(
             Ok(v) => v,
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(e) if e.kind() == io::ErrorKind::ConnectionReset => return Ok(()),
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock
+                    || e.kind() == io::ErrorKind::TimedOut =>
+            {
+                // الشبكة سكتت: الملف اللي كان بيتنقل مايفضلش «جارٍ النقل» للأبد.
+                if let Some(req) = current.take() {
+                    let _ = events.send(Event::Failed {
+                        name: req.name,
+                        message: "انقطع الاتصال".to_string(),
+                    });
+                }
+                return Ok(());
+            }
             Err(e) => return Err(e),
         };
 

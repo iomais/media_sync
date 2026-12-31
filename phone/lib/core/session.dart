@@ -99,22 +99,31 @@ class SyncSession extends ChangeNotifier {
       kept += found.values.where((id) => !deletedShared.contains(id)).length;
     }
 
-    if (refusal != null) {
-      lastDeleteError = 'النظام رفض الحذف';
-    } else if (kept > 0) {
-      lastDeleteError = 'النظام ما حذفش $kept ملف';
-    }
-
     final gone = <MediaItem>[];
+    var missing = 0;
     for (final item in done) {
       final id = item.assetId;
       if (id != null) {
         if (deleted.contains(id)) gone.add(item);
       } else {
         final original = sharedOriginals[item];
-        if (original == null || deletedShared.contains(original)) gone.add(item);
+        if (original == null) {
+          // مش لاقي أصل الملف المشارك في الجاليري: بيفضل في القائمة ومابنقولش
+          // إنه اتحذف وهو لسه على التليفون.
+          missing++;
+          continue;
+        }
+        if (deletedShared.contains(original)) gone.add(item);
       }
     }
+    if (refusal != null) {
+      lastDeleteError = 'النظام رفض الحذف';
+    } else if (kept > 0) {
+      lastDeleteError = 'النظام ما حذفش $kept ملف';
+    } else if (missing > 0) {
+      lastDeleteError = 'في $missing ملف لسه على التليفون: مش لاقي أصلهم في الجاليري';
+    }
+
     _items.removeWhere(gone.contains);
     notifyListeners();
     return kept;
@@ -129,7 +138,7 @@ class SyncSession extends ChangeNotifier {
       if (albums.isEmpty) return out;
       final all = albums.first;
       final total = await all.assetCountAsync;
-      final end = total > 600 ? 600 : total;
+      final end = total > 2000 ? 2000 : total;
       if (end <= 0) return out;
       final assets = await all.getAssetListRange(start: 0, end: end);
       for (final item in shared) {
