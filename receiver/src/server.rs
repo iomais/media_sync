@@ -155,6 +155,25 @@ fn handle_conn(
             Ok(v) => v,
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(e) if e.kind() == io::ErrorKind::ConnectionReset => return Ok(()),
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock
+                    || e.kind() == io::ErrorKind::TimedOut =>
+            {
+                // الشبكة سكتت أكتر من المهلة: الملف اللي بيتنقل دلوقتي فشل
+                // زي ما الاتصال قطع بالظبط، والاتصال ده بيتقفل على طول.
+                // بناخد الملف من `current` عشان الخيط ما يبعتش فشل تاني بعده.
+                // بنحترم `complete`: ملف كان موجود خلاص على الكمبيوتر مايتعلّمش فاشل.
+                let req = current.take();
+                if !*complete {
+                    if let Some(req) = req {
+                        let _ = events.send(Event::Failed {
+                            name: req.name,
+                            message: "انقطع الاتصال".to_string(),
+                        });
+                    }
+                }
+                return Ok(());
+            }
             Err(e) => return Err(e),
         };
 
