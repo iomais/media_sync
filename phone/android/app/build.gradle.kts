@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.iomais.media_sender"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
